@@ -1,0 +1,6 @@
+.hallmark/
+node_modules/
+dist/
+.env
+.env.*
+debug.log

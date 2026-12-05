@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="A Paperclip design prototype for evidence-based task outcomes and next steps.">
+  <title>Task outcomes · Design prototype</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="review.css">
+  <script src="review.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to task outcomes</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <nav class="crumbs" aria-label="Location">
+        <span>Workspace</span>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">Task outcomes</span>
+      </nav>
+      <button class="control theme-control" id="toggle-theme" type="button" hidden>Dark mode</button>
+    </div>
+  </header>
+
+  <main class="workspace" id="main-content" tabindex="-1">
+    <header class="page-header">
+      <div>
+        <h1>Task outcomes</h1>
+        <p>See what was delivered and what needs to happen next.</p>
+      </div>
+      <p class="prototype-note">Design prototype with sample data</p>
+    </header>
+
+    <div class="layout" id="layout">
+      <section class="queue" aria-label="Topic queue">
+        <div class="queue-header">
+          <nav class="views" id="views" aria-label="Outcome views" hidden>
+            <a data-view="open" href="#view=open" aria-current="page">Open</a>
+            <a data-view="mine" href="#view=mine">Needs me</a>
+            <a data-view="unverified" href="#view=unverified">Unverified</a>
+            <a data-view="verified" href="#view=verified">Verified</a>
+            <a data-view="all" href="#view=all">All</a>
+          </nav>
+          <div class="toolbar">
+            <form class="search" id="search-form" role="search" hidden>
+              <label for="search">Search topics</label>
+              <div class="search-field">
+                <input id="search" name="q" type="search" placeholder="Title, ID or owner…" autocomplete="off" spellcheck="false">
+              </div>
+            </form>
+            <details class="filters" id="filters" hidden>
+              <summary class="control" id="filter-label">Filters</summary>
+              <div class="filter-options">
+                <label for="project">Project</label>
+                <select class="control" id="project" name="project">
+                  <option value="">All projects</option>
+                  <option>Checkout</option>
+                  <option>Platform</option>
+                  <option>Assistants</option>
+                </select>
+                <label for="owner">Next owner</label>
+                <select class="control" id="owner" name="owner">
+                  <option value="">Anyone</option>
+                  <option>Alex</option>
+                  <option>Morgan</option>
+                  <option>Riley</option>
+                  <option>Sam</option>
+                </select>
+                <label for="period">Period</label>
+                <select class="control" id="period" name="period">
+                  <option value="">Any time</option>
+                  <option value="recent">Last 4 weeks</option>
+                </select>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <table class="topics" role="table" id="topic-table">
+          <thead>
+            <tr>
+              <th scope="col">Topic</th>
+              <th scope="col">Next step</th>
+              <th scope="col">Next owner</th>
+              <th scope="col">Outcome</th>
+            </tr>
+          </thead>
+          <tbody id="results">
+            <tr>
+              <th scope="row">Checkout on staging <small>DEMO-241</small></th>
+              <td>Verify the temporary test login</td>
+              <td>Alex</td>
+              <td>Open</td>
+            </tr>
+            <tr>
+              <th scope="row">Restart the test service <small>DEMO-259</small></th>
+              <td>Review the existing access approval</td>
+              <td>Sam</td>
+              <td>Open</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="empty" id="empty" hidden>
+          <p>No topics match the current filters.</p>
+          <a class="control" href="#view=all">Show all topics</a>
+        </div>
+        <div class="empty" id="loading" role="status" hidden>
+          <p>Loading topic outcomes…</p>
+          <div class="skeleton" aria-hidden="true"></div>
+        </div>
+        <div class="empty" id="data-error" hidden>
+          <p>Topic outcomes could not be loaded.</p>
+          <a class="control" href="#view=open">Retry</a>
+        </div>
+      </section>
+
+      <aside class="detail" id="detail" aria-label="Task detail">
+        <header class="detail-header">
+          <div>
+            <p class="identifier" id="issue-id" translate="no">DEMO-241</p>
+            <h2 tabindex="-1" id="issue-title">Checkout on staging</h2>
+          </div>
+          <button type="button" class="control close-control" id="close-detail" aria-label="Close task detail" hidden>Close</button>
+        </header>
+        <div id="issue-content">
+          <section class="detail-section" aria-labelledby="sample-next">
+            <h3 id="sample-next">Next step</h3>
+            <p class="action">Verify the temporary test login.</p>
+            <p>Alex is running the login check. The checkout walkthrough starts once the account works.</p>
+          </section>
+          <section class="detail-section" aria-labelledby="sample-request">
+            <h3 id="sample-request">Request</h3>
+            <p>Validate the checkout on staging, including signed-in bookings.</p>
+          </section>
+        </div>
+      </aside>
+    </div>
+    <p class="sr-only" id="announcement" role="status"></p>
+  </main>
+</body>
+</html>
