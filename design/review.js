@@ -132,6 +132,7 @@ const views = {
 const filterFields = ["project", "owner", "period"];
 const detail = $("detail");
 let renderedQueue;
+let returningToList = false;
 
 function defaultPeriod(view) {
   return ["verified", "unverified"].includes(view) ? "recent" : "";
@@ -167,8 +168,17 @@ function stateHash(state) {
 }
 
 function navigate(changes, { replace = false } = {}) {
-  const hash = stateHash({ ...readState(), ...changes });
-  if (hash !== location.hash) history[replace ? "replaceState" : "pushState"](null, "", hash);
+  const current = readState();
+  const next = { ...current, ...changes };
+  const hash = stateHash(next);
+  if (hash !== location.hash) {
+    if (replace) {
+      history.replaceState(next.issue ? history.state : null, "", hash);
+    } else {
+      const taskList = !current.issue && next.issue ? { taskList: stateHash(current) } : null;
+      history.pushState(taskList, "", hash);
+    }
+  }
   render();
 }
 
@@ -212,6 +222,7 @@ function section(title, ...children) {
 
 function renderDetail(topic, state) {
   if (!topic) {
+    returningToList = false;
     if (detail.open) {
       detail.close();
       const trigger = Array.from($("results").querySelectorAll("[data-issue]"))
@@ -359,6 +370,13 @@ $("results").addEventListener("click", (event) => {
 });
 
 function dismissDetail() {
+  if (returningToList) return;
+  const taskList = stateHash({ ...readState(), issue: "" });
+  if (history.state?.taskList === taskList) {
+    returningToList = true;
+    history.back();
+    return;
+  }
   navigate({ issue: "" }, { replace: true });
 }
 
