@@ -65,7 +65,7 @@ const topics = [
     sources: [["DEMO-274 · Recovery report", "The smoke test failed. The previous production build was restored and checked."]],
   },
   {
-    id: "DEMO-280", title: "Weekly maintenance", outcome: "unverified", owner: "Morgan", project: "Platform",
+    id: "DEMO-280", title: "Weekly maintenance", outcome: "unverified", owner: "Morgan",
     next: "Confirm which updates were applied",
     why: "The task was closed after inspection. The record does not establish which requested updates are running.",
     activity: "Evidence needed", tone: "waiting",
@@ -130,6 +130,8 @@ const views = {
   all: () => true,
 };
 const filterFields = ["project", "owner", "period"];
+const detail = $("detail");
+let renderedQueue;
 
 function defaultPeriod(view) {
   return ["verified", "unverified"].includes(view) ? "recent" : "";
@@ -142,7 +144,7 @@ function readState() {
   return {
     view,
     query: params.get("q") || "",
-    issue: params.get("issue") ?? "DEMO-241",
+    issue: params.get("issue") || "",
     project: params.get("project") || "",
     owner: params.get("owner") || "",
     period: params.get("period") ?? defaultPeriod(view),
@@ -155,7 +157,7 @@ function stateHash(state) {
   const params = new URLSearchParams();
   params.set("view", state.view);
   if (state.query) params.set("q", state.query);
-  params.set("issue", state.issue);
+  if (state.issue) params.set("issue", state.issue);
   for (const field of filterFields) {
     if (state[field] !== (field === "period" ? defaultPeriod(state.view) : "")) params.set(field, state[field]);
   }
@@ -164,31 +166,34 @@ function stateHash(state) {
   return "#" + params.toString();
 }
 
-function navigate(changes, { replace = false, focusDetail = false } = {}) {
+function navigate(changes, { replace = false } = {}) {
   const hash = stateHash({ ...readState(), ...changes });
   if (hash !== location.hash) history[replace ? "replaceState" : "pushState"](null, "", hash);
   render();
-  if (focusDetail && !$("detail").hidden) {
-    if (matchMedia("(max-width: 53rem)").matches) $("detail").scrollIntoView({ block: "start" });
-    $("issue-title").focus({ preventScroll: true });
-  }
 }
 
 function outcomeBadge(outcome) {
   return make("span", outcomes[outcome], "outcome " + outcome);
 }
 
-function topicRow(topic, state, selected) {
-  const row = make("tr", "", selected ? "selected" : "");
+function topicRow(topic, state) {
+  const row = make("tr");
   const title = make("th");
   title.scope = "row";
   const link = make("a", topic.title, "topic-link");
   link.href = stateHash({ ...state, issue: topic.id });
   link.dataset.issue = topic.id;
-  if (selected) link.setAttribute("aria-current", "true");
+  link.setAttribute("aria-haspopup", "dialog");
+  const metadata = make("span", "", "topic-meta");
   const identifier = make("small", topic.id);
   identifier.translate = false;
-  link.append(identifier);
+  metadata.append(identifier);
+  if (topic.project) {
+    const project = make("small");
+    project.append(make("span", "Project: ", "sr-only"), topic.project);
+    metadata.append(project);
+  }
+  link.append(metadata);
   title.append(link);
   const next = make("td", "", "next-column");
   next.append(make("div", topic.next, "next-text"), make("small", topic.activity, "tone-" + topic.tone));
@@ -206,11 +211,21 @@ function section(title, ...children) {
 }
 
 function renderDetail(topic, state) {
-  $("detail").hidden = !topic;
-  $("layout").classList.toggle("list-only", !topic);
-  if (!topic) return;
+  if (!topic) {
+    if (detail.open) {
+      detail.close();
+      const trigger = Array.from($("results").querySelectorAll("[data-issue]"))
+        .find((link) => link.dataset.issue === detail.dataset.issue);
+      (trigger || $("search")).focus({ preventScroll: true });
+    }
+    return;
+  }
+  const focusTitle = !detail.open || detail.dataset.issue !== topic.id;
+  detail.dataset.issue = topic.id;
   $("issue-title").textContent = topic.title;
   $("issue-id").textContent = topic.id;
+  $("issue-project").textContent = topic.project ? "Project: " + topic.project : "";
+  $("issue-project").hidden = !topic.project;
 
   const owners = make("dl");
   const outcome = topic.outcome === "verified" ? "Completed as commissioned" : outcomes[topic.outcome];
@@ -226,7 +241,7 @@ function renderDetail(topic, state) {
     advance.type = "button";
     advance.id = "preview-update";
     advance.addEventListener("click", () => {
-      navigate({ preview: !state.preview });
+      navigate({ preview: !state.preview }, { replace: true });
       $("announcement").textContent = state.preview ? "Preview reset." : "Next step updated. Run the signed-in checkout test.";
       $("preview-update").focus({ preventScroll: true });
     });
@@ -249,6 +264,14 @@ function renderDetail(topic, state) {
     section("Acceptance criteria", checklist),
     section("Sources", ...sources),
   );
+  if (!detail.open) {
+    $("announcement").textContent = "";
+    detail.showModal();
+  }
+  if (focusTitle) {
+    detail.scrollTop = 0;
+    $("issue-title").focus({ preventScroll: true });
+  }
 }
 
 function render() {
@@ -258,7 +281,7 @@ function render() {
   const matches = topics
     .map((topic) => topic.id === "DEMO-241" && state.preview ? { ...topic, ...nextLoginState } : topic)
     .filter((topic) => views[state.view](topic)
-      && [topic.title, topic.id, topic.owner || topic.taskOwner || ""].some((value) => value.toLowerCase().includes(query))
+      && [topic.title, topic.id, topic.owner || topic.taskOwner || "", topic.project || ""].some((value) => value.toLowerCase().includes(query))
       && (!state.owner || topic.owner === state.owner)
       && (!state.project || topic.project === state.project)
       && (state.period !== "recent" || !topic.older));
@@ -269,6 +292,8 @@ function render() {
     item.href = viewHash(state, item.dataset.view);
   }
   for (const field of filterFields) $(field).value = state[field];
+  $("active-project").textContent = state.project ? "Project: " + state.project : "";
+  $("active-project").hidden = !state.project;
   const activeFilters = filterFields.filter((field) => state[field] && (field !== "period" || state[field] !== defaultPeriod(state.view)));
   $("filter-label").textContent = activeFilters.length ? "Filters (" + activeFilters.length + ")" : "Filters";
   if ($("search").value !== state.query) $("search").value = state.query;
@@ -276,7 +301,14 @@ function render() {
   $("loading").hidden = state.scenario !== "loading";
   $("data-error").hidden = state.scenario !== "error";
   $("empty").hidden = unavailable || matches.length > 0;
-  $("results").replaceChildren(...matches.map((topic) => topicRow(topic, state, topic === selected)));
+  const queueKey = stateHash({ ...state, issue: "" });
+  if (queueKey !== renderedQueue) {
+    $("results").replaceChildren(...matches.map((topic) => topicRow(topic, state)));
+    renderedQueue = queueKey;
+  }
+  for (const link of $("results").querySelectorAll("[data-issue]")) {
+    link.closest("tr").classList.toggle("selected", link.dataset.issue === selected?.id);
+  }
   renderDetail(selected, state);
 }
 
@@ -295,7 +327,6 @@ $("toggle-theme").addEventListener("click", () => setTheme(document.documentElem
 $("views").hidden = false;
 $("search-form").hidden = false;
 $("filters").hidden = false;
-$("close-detail").hidden = false;
 $("toggle-theme").hidden = false;
 $("search-form").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -324,14 +355,24 @@ $("results").addEventListener("click", (event) => {
   const link = event.target.closest("[data-issue]");
   if (!link || !canFollow(event)) return;
   event.preventDefault();
-  navigate({ issue: link.dataset.issue }, { focusDetail: true });
+  navigate({ issue: link.dataset.issue });
 });
-$("close-detail").addEventListener("click", () => {
-  const issue = readState().issue;
-  navigate({ issue: "" });
-  const trigger = Array.from($("results").querySelectorAll("[data-issue]"))
-    .find((link) => link.dataset.issue === issue);
-  (trigger || $("search")).focus();
+
+function dismissDetail() {
+  navigate({ issue: "" }, { replace: true });
+}
+
+$("close-detail").addEventListener("click", dismissDetail);
+detail.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  dismissDetail();
+});
+detail.addEventListener("click", (event) => {
+  if (event.target !== detail) return;
+  const { top, right, bottom, left } = detail.getBoundingClientRect();
+  if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+    dismissDetail();
+  }
 });
 document.addEventListener("click", (event) => {
   if (!$("filters").contains(event.target)) $("filters").open = false;

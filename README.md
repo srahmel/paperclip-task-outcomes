@@ -14,4 +14,4 @@ Open `design/index.html` in a browser. Alternatively, serve the design directory
 python -m http.server 4187 --bind 127.0.0.1 --directory design
 ```
 
-In the first topic, **Simulate login verified** advances the next step in the list and the detail view. **Needs me** shows the sample approval and the record it came from. The preview runs entirely in the browser.
+Open **Checkout on staging**, then use **Simulate login verified** to advance the next step in the dialog and list. Projects appear next to task IDs when assigned. **Needs me** shows the sample approval and the record it came from. The preview runs entirely in the browser.
