@@ -1,0 +1,38 @@
+import type { PaperclipPluginManifestV1 } from "@paperclipai/plugin-sdk";
+import pkg from "../package.json" with { type: "json" };
+
+export const PLUGIN_ID = "srahmel.task-outcomes";
+export const ROUTE = "/task-outcomes";
+
+const manifest: PaperclipPluginManifestV1 = {
+  id: PLUGIN_ID,
+  apiVersion: 1,
+  version: pkg.version,
+  displayName: "Task Outcomes",
+  description: "See what was delivered, which evidence is missing, and what can happen next.",
+  author: "srahmel",
+  categories: ["ui"],
+  capabilities: ["ui.page.register", "ui.sidebar.register", "ui.detailTab.register"],
+  entrypoints: { worker: "./dist/worker.js", ui: "./dist/ui" },
+  instanceConfigSchema: {
+    type: "object",
+    properties: {
+      localModel: {
+        type: "string",
+        title: "Local Ollama model",
+        description: "Model installed on this Paperclip host. Leave blank to disable AI suggestions.",
+        default: "",
+      },
+    },
+    additionalProperties: false,
+  },
+  ui: {
+    slots: [
+      { type: "page", id: "outcomes", displayName: "Task Outcomes", routePath: "task-outcomes", exportName: "OutcomesPage" },
+      { type: "sidebar", id: "outcomes-link", displayName: "Task Outcomes", exportName: "OutcomesSidebar" },
+      { type: "taskDetailView", id: "task-outcome", displayName: "Task Outcome", entityTypes: ["issue"], exportName: "IssueOutcome" },
+    ],
+  },
+};
+
+export default manifest;

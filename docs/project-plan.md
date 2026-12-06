@@ -77,3 +77,9 @@ The native issue surface will use the host's supported inline task slot. The blo
 The design source is the running host's checkout. Use `ui/src/index.css` for theme tokens and typography, `ui/src/components/IssuesList.tsx` for search and view conventions, and `ui/src/pages/IssueDetail.tsx` for placement and context. The extension inherits these tokens and the host language in the plugin. The local prototype uses host-style tokens with stronger control boundaries and a system font fallback when Inter is unavailable. Hallmark 2.0.0 was applied in app-screen mode and the Web Interface Guidelines were used for interaction review.
 
 The browser check covered the simulated next-step transition, evidence disclosure, the personal decision view, filters, empty results, retry and keyboard selection. The dialog check included direct task links, Escape, close and backdrop dismissal, plus opening an item at the bottom of the mobile list and restoring both its scroll position and keyboard focus. Hallmark checked the list and dialog renders. The host extension and live inference are deliverables of work packages 2 and 3.
+
+## Initial local pilot
+
+Version 0.1.0 mounts the company page, sidebar entry and inline issue view. It reads visible issues and their native dependency, approval, document and run records through the viewer's session. The page highlights unverified completion and checks a human-confirmed Definition of Done against the current request. The task dialog can request one source-linked suggestion from the local Ollama model. Paperclip's Inbox remains the entry point for decisions.
+
+This pilot evaluates current records on demand. The native issue document records the acceptance history and its revisions. Topic consolidation, automatic event-driven evaluation and adoption of the evidence format across historical issues remain separate milestones.

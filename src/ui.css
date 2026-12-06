@@ -1,0 +1,108 @@
+.to-page, .to-modal, .to-inline {
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.to-page { padding: clamp(1rem, 3vw, 2rem); }
+.to-page h1, .to-modal h2, .to-modal h3, .to-inline h3 {
+  font-weight: 600;
+  line-height: 1.3;
+  text-wrap: pretty;
+}
+.to-page h1, .to-modal h2 { font-size: 1.35rem; }
+.to-page p, .to-modal p, .to-inline p { margin: .25rem 0; }
+.to-muted, .to-caption { color: var(--muted-foreground); font-size: .85rem; }
+.to-heading, .to-modal > header, .to-modal > footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+}
+.to-filters {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1.6fr) repeat(4, minmax(8rem, 1fr));
+  gap: .75rem;
+  margin: 1.25rem 0 .75rem;
+}
+.to-filters label { display: grid; gap: .35rem; min-width: 0; font-size: .82rem; font-weight: 500; }
+.to-filters input, .to-filters select, .to-page button, .to-modal button, .to-modal > footer a {
+  background: var(--background);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--radius, .5rem);
+  min-height: 2.25rem;
+  min-width: 0;
+  padding: .35rem .65rem;
+  font: inherit;
+}
+.to-filters select { text-overflow: ellipsis; }
+.to-page button, .to-modal button { cursor: pointer; touch-action: manipulation; }
+.to-page button:hover, .to-modal button:hover, .to-modal > footer a:hover { background: var(--accent); }
+.to-modal button:disabled { opacity: .65; cursor: wait; }
+.to-page :focus-visible, .to-modal :focus-visible, .to-inline :focus-visible {
+  outline: 2px solid var(--ring, currentColor);
+  outline-offset: 2px;
+}
+.to-page a, .to-modal a, .to-inline a { text-decoration: underline; text-underline-offset: .16em; }
+.to-page a:hover, .to-modal a:hover, .to-inline a:hover { color: var(--muted-foreground); }
+.to-list { list-style: none; margin: .65rem 0; padding: 0; border-top: 1px solid var(--border); }
+.to-row {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 5fr);
+  align-items: center;
+  gap: .8rem 1rem;
+  padding: .65rem .5rem;
+  border-bottom: 1px solid var(--border);
+  font-size: .91rem;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 4rem;
+}
+.to-row:hover, .to-row:focus-within { background: var(--muted); }
+.to-row-task a { font-weight: 500; }
+.to-badge {
+  display: inline-block;
+  max-width: 100%;
+  padding: .2rem .5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: .78rem;
+  background: var(--muted);
+}
+.to-badge[data-outcome="verified"] { background: color-mix(in srgb, seagreen 15%, var(--background)); }
+.to-badge[data-outcome="failed"] { background: color-mix(in srgb, var(--destructive) 15%, var(--background)); }
+.to-badge[data-outcome="unverified"], .to-badge[data-outcome="verification"] {
+  background: color-mix(in srgb, darkorange 12%, var(--background));
+}
+.to-more { margin-top: .5rem; }
+.to-modal {
+  position: fixed;
+  inset: 0;
+  width: min(45rem, calc(100vw - 1.5rem));
+  max-height: min(45rem, calc(100dvh - 2rem));
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius, .75rem);
+  background: var(--background);
+  box-shadow: 0 16px 70px rgb(0 0 0 / 25%);
+}
+.to-modal[open] { display: flex; flex-direction: column; }
+.to-modal::backdrop { background: rgb(0 0 0 / 55%); }
+.to-modal > header, .to-modal > footer { padding: .9rem 1.1rem; }
+.to-modal > header { border-bottom: 1px solid var(--border); }
+.to-modal > footer { border-top: 1px solid var(--border); justify-content: flex-end; }
+.to-modal-body { padding: .9rem 1.1rem; overflow: auto; overscroll-behavior: contain; }
+.to-modal section + section { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.to-modal h3 { margin: .4rem 0; }
+.to-modal ul { list-style: disc; padding-inline-start: 1.2rem; }
+.to-modal li + li { margin-top: .35rem; }
+.to-modal .to-request { white-space: pre-wrap; }
+.to-inline { border: 1px solid var(--border); border-radius: var(--radius, .5rem); padding: .8rem; }
+@media (max-width: 62rem) {
+  .to-filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); }
+}
+@media (max-width: 38rem) {
+  .to-row { grid-template-columns: minmax(0, 1fr); gap: .35rem; }
+  .to-filters label:first-child { grid-column: 1 / -1; }
+  .to-page button, .to-modal button, .to-modal > footer a { min-height: 2.75rem; }
+  .to-filters input, .to-filters select { font-size: 1rem; min-height: 2.75rem; }
+}
