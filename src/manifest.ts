@@ -12,7 +12,7 @@ const manifest: PaperclipPluginManifestV1 = {
   description: "See what was delivered, which evidence is missing, and what can happen next.",
   author: "srahmel",
   categories: ["ui"],
-  capabilities: ["ui.page.register", "ui.sidebar.register", "ui.detailTab.register"],
+  capabilities: ["ui.page.register", "ui.sidebar.register", "ui.detailTab.register", "ui.action.register"],
   entrypoints: { worker: "./dist/worker.js", ui: "./dist/ui" },
   instanceConfigSchema: {
     type: "object",
@@ -30,6 +30,7 @@ const manifest: PaperclipPluginManifestV1 = {
     slots: [
       { type: "page", id: "outcomes", displayName: "Task Outcomes", routePath: "task-outcomes", exportName: "OutcomesPage" },
       { type: "sidebar", id: "outcomes-link", displayName: "Task Outcomes", exportName: "OutcomesSidebar" },
+      { type: "globalToolbarButton", id: "outcomes-shortcut", displayName: "Task Outcomes", exportName: "OutcomesToolbarLink" },
       { type: "taskDetailView", id: "task-outcome", displayName: "Task Outcome", entityTypes: ["issue"], exportName: "IssueOutcome" },
     ],
   },

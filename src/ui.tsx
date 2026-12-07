@@ -41,6 +41,26 @@ export function OutcomesSidebar() {
   </a>;
 }
 
+export function OutcomesToolbarLink() {
+  const { companyId } = useHostContext();
+  const { copy } = useCopy();
+  const location = useHostLocation();
+  const navigation = useHostNavigation();
+  if (!companyId) return null;
+
+  const active = location.pathname.replace(/\/$/, "") === navigation.resolveHref(ROUTE);
+  return <a
+    {...navigation.linkProps(ROUTE)}
+    aria-current={active ? "page" : undefined}
+    aria-label={copy.title}
+    title={copy.title}
+    className={`inline-flex min-h-11 shrink-0 touch-manipulation items-center justify-center whitespace-nowrap rounded-md border border-border px-2 text-sm font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring md:px-3${active ? " bg-accent" : ""}`}
+  >
+    <span className="md:hidden">{copy.shortTitle}</span>
+    <span className="hidden md:inline">{copy.title}</span>
+  </a>;
+}
+
 function assignment(item?: Pick<Related, "assigneeAgentId" | "assigneeUserId">) {
   return item?.assigneeUserId || item?.assigneeAgentId || "";
 }

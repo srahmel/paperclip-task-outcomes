@@ -1,5 +1,5 @@
 export const en = {
-  title: "Task Outcomes", subtitle: "See what was delivered and what needs to happen next.",
+  title: "Task Outcomes", shortTitle: "Outcomes", subtitle: "See what was delivered and what needs to happen next.",
   search: "Search tasks", searchHint: "Title or issue number…", project: "Project", allProjects: "All projects",
   result: "Outcome", allResults: "All outcomes", timeframe: "Period", recent: "Last 4 weeks", anyTime: "Any time",
   owner: "Owner", allOwners: "All owners", unassigned: "Unassigned", unknownOwner: "Name unavailable",
@@ -25,7 +25,7 @@ export const en = {
 };
 
 export const de: Record<keyof typeof en, string> = {
-  title: "Aufgabenergebnisse", subtitle: "Was wurde geliefert und was ist der nächste Schritt?",
+  title: "Aufgabenergebnisse", shortTitle: "Ergebnisse", subtitle: "Was wurde geliefert und was ist der nächste Schritt?",
   search: "Aufgaben suchen", searchHint: "Titel oder Aufgabennummer…", project: "Projekt", allProjects: "Alle Projekte",
   result: "Ergebnis", allResults: "Alle Ergebnisse", timeframe: "Zeitraum", recent: "Letzte 4 Wochen", anyTime: "Gesamter Zeitraum",
   owner: "Zuständig", allOwners: "Alle Zuständigen", unassigned: "Nicht zugewiesen", unknownOwner: "Name nicht verfügbar",

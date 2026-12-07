@@ -1,6 +1,6 @@
 # Paperclip Task Outcomes
 
-A standalone Paperclip plugin that shows what a task delivered, which evidence is missing, and what can happen next. Open **Task Outcomes** in the company sidebar or use the outcome panel on an issue. The overview keeps the project visible and opens task details in a dialog.
+A standalone Paperclip plugin that shows what a task delivered, which evidence is missing, and what can happen next. Open **Task Outcomes** in the workspace header (**Outcomes** on a phone), in the Classic company sidebar, or from the outcome panel on an issue. The overview keeps the project visible and opens task details in a dialog.
 
 ## Install
 
