@@ -5,6 +5,7 @@ import { ROUTE } from "./manifest.ts";
 import { assess, suggestionSources, type Details, type Issue, type Outcome, type Related } from "./outcomes.ts";
 import { de, en } from "./strings.ts";
 import styles from "./ui.css";
+import { useCoordinatorSidebarLink } from "./coordinator-sidebar-link.ts";
 
 type Copy = typeof en;
 type Load<T> = { data?: T; error?: true };
@@ -32,6 +33,14 @@ function Link({ to, children }: { to: string; children: ReactNode }) {
   const navigation = useHostNavigation();
   return <a {...navigation.linkProps(to)}>{children}</a>;
 }
+
+const coordinatorLabel = (language: string) => (language.toLowerCase().startsWith("de") ? de : en).title;
+
+export function CoordinatorOutcomesLink() {
+  useCoordinatorSidebarLink(ROUTE, coordinatorLabel, "M5 3h14v18H5zM8 13l3 3 5-6");
+  return null;
+}
+
 
 export function OutcomesSidebar() {
   const { copy } = useCopy();

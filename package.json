@@ -1,6 +1,6 @@
 {
   "name": "@srahmel/paperclip-task-outcomes",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Review what was delivered and what should happen next in Paperclip",
   "type": "module",
   "packageManager": "pnpm@9.15.4",
