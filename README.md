@@ -31,7 +31,19 @@ Copy the current issue title and full description into `title` and `scope`. Use 
 
 ## Local suggestions
 
-Set **Local Ollama model** in the plugin configuration to an installed model such as `gpt-oss:20b`. Paperclip and Ollama must run on the same host. Leave the setting empty to disable suggestions. On request, the worker sends the selected task's bounded sources to Ollama on loopback. Suggestions cite Paperclip sources and are advisory. Each evaluation happens on demand and is held in the current view.
+Set **Local Ollama model** in the plugin configuration to an installed model such as `gpt-oss:20b`. Paperclip and Ollama must run on the same host. Leave the setting empty to disable suggestions. On request, the worker sends the selected task's bounded sources to Ollama on loopback. Suggestions cite Paperclip sources and are advisory.
+
+The worker stores one suggestion per task in plugin state, keyed by a fingerprint of the model, language and sources. Opening a task whose sources are unchanged shows the stored suggestion without calling the model. The overview shows stored suggestions under the next step and marks them as outdated once the task has new activity. Use the refresh button on a row, **Regenerate suggestion** in the task dialog, or **Refresh AI suggestions** for every listed open task. Requests run one at a time on the host. A stored suggestion is returned only to a viewer who can read the task.
+
+## Overview and decisions
+
+The overview loads tasks page by page from Paperclip, newest activity first. Search, project, period and outcome narrow the server query. **Last 4 weeks** keeps every open task and adds tasks closed in that period. Definitions of Done are checked in the background for the loaded page, so outcome badges can refine after the rows appear.
+
+The task dialog offers three decisions through the viewer's own Paperclip access:
+
+- **Confirm completion**: the task owner records what they checked. The plugin completes the Definition of Done with that evidence and sets the task to Done. Open dependencies, decisions, runs or a failed criterion block this.
+- **Send next step to the task**: posts the AI suggestion or the rule-based next step as an editable comment.
+- **Cancel task**: sets the task to Cancelled with an optional reason as a comment.
 
 ## Preview
 

@@ -12,7 +12,7 @@ const manifest: PaperclipPluginManifestV1 = {
   description: "See what was delivered, which evidence is missing, and what can happen next.",
   author: "srahmel",
   categories: ["ui"],
-  capabilities: ["ui.page.register", "ui.sidebar.register", "ui.detailTab.register", "ui.action.register"],
+  capabilities: ["ui.page.register", "ui.sidebar.register", "ui.detailTab.register", "ui.action.register", "plugin.state.read", "plugin.state.write"],
   entrypoints: { worker: "./dist/worker.js", ui: "./dist/ui" },
   instanceConfigSchema: {
     type: "object",

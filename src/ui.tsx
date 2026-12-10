@@ -1,17 +1,27 @@
 import { useHostContext, useHostLocation, useHostNavigation, usePluginAction, usePluginData } from "@paperclipai/plugin-sdk/ui";
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { getBoard, getDetails, type Board } from "./api.ts";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
+import { addComment, checkRecordedDefinitions, fetchIssuePage, getDetails, getMeta, saveDefinition, updateIssue, type Meta } from "./api.ts";
 import { ROUTE } from "./manifest.ts";
-import { assess, suggestionSources, type Details, type Issue, type Outcome, type Related } from "./outcomes.ts";
+import {
+  activityBasis, assess, confirmedDefinition, suggestionSources, taskOwner,
+  type Details, type Issue, type Outcome, type Related,
+} from "./outcomes.ts";
+import { createStreams, hasMore, nextPage, streamSpecs, type Stream } from "./paging.ts";
 import { de, en } from "./strings.ts";
 import styles from "./ui.css";
 import { useCoordinatorSidebarLink } from "./coordinator-sidebar-link.ts";
 
 type Copy = typeof en;
 type Load<T> = { data?: T; error?: true };
+type Assessment = ReturnType<typeof assess>;
+type AiEntry = { action: string; createdAt: string; stale: boolean };
+type Suggestion = { action: string; sourceIds: string[]; createdAt: string; cached: boolean };
 const outcomes: Outcome[] = ["open", "verification", "unverified", "verified", "failed", "cancelled"];
-const pageSize = 45;
+const pageSize = 50;
+const autoPages = 5;
 const fourWeeks = 28 * 24 * 60 * 60 * 1000;
+const settled = ["verified", "cancelled"];
+const blockingSteps = ["dependency", "child", "approval", "approvalFollowUp", "running", "queued", "resolveBlocker"];
 
 function useCopy() {
   const [language, setLanguage] = useState(document.documentElement.lang);
@@ -23,6 +33,10 @@ function useCopy() {
   }, []);
   const german = language.toLowerCase().startsWith("de");
   return { copy: german ? de : en, language: german ? "de" : "en" };
+}
+
+function format(template: string, values: Record<string, string | number>) {
+  return template.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key] ?? ""));
 }
 
 function issuePath(issue: Pick<Issue, "identifier" | "id">) {
@@ -40,7 +54,6 @@ export function CoordinatorOutcomesLink() {
   useCoordinatorSidebarLink(ROUTE, coordinatorLabel, "M5 3h14v18H5zM8 13l3 3 5-6");
   return null;
 }
-
 
 export function OutcomesSidebar() {
   const { copy } = useCopy();
@@ -69,7 +82,20 @@ function useDetails(companyId: string, id: string, revision: number, includeComm
   return result?.key === key ? result.value : {};
 }
 
-type Assessment = ReturnType<typeof assess>;
+/** Parameters for the worker's `suggest` action; the worker caches per task by source fingerprint. */
+function suggestionRequest(details: Details, language: string, options: { force?: boolean; cacheOnly?: boolean }) {
+  return {
+    issueId: details.issue.id, issueCreatedAt: details.issue.createdAt, basis: activityBasis(details.issue), language,
+    sources: suggestionSources(details).map(({ id, text }) => ({ id, text })), ...options,
+  };
+}
+
+function useAi() {
+  const { data: enabled } = usePluginData<boolean>("suggestion-available");
+  const suggest = usePluginAction("suggest");
+  const cached = usePluginAction("cached-suggestions");
+  return { enabled: Boolean(enabled), suggest, cached };
+}
 
 function Badge({ outcome, copy }: { outcome: Outcome; copy: Copy }) {
   return <span className="to-badge" data-outcome={outcome}>{copy[outcome]}</span>;
@@ -82,49 +108,149 @@ function Next({ next, copy }: { next: Assessment["next"]; copy: Copy }) {
   </>;
 }
 
-function AiSuggestion({ details, language, copy }: { details: Details; language: string; copy: Copy }) {
-  const { data: enabled } = usePluginData<boolean>("suggestion-available");
-  const suggest = usePluginAction("suggest");
-  const [state, setState] = useState<{ loading?: boolean; error?: boolean; action?: string; ids?: string[] }>({});
+function nextStepText(next: Assessment["next"], copy: Copy) {
+  return copy[next.key] + (next.related ? " (" + (next.related.identifier || next.related.title) + ")" : "");
+}
+
+function AiSuggestion({ details, language, copy, onResult }: {
+  details: Details; language: string; copy: Copy; onResult: (suggestion: Suggestion) => void;
+}) {
+  const ai = useAi();
+  const [state, setState] = useState<{ loading?: boolean; error?: boolean; result?: Suggestion }>({});
   const sources = useMemo(() => suggestionSources(details), [details]);
-  if (!enabled) return null;
+  const usable = ai.enabled && Boolean(details.issue.createdAt);
+  // Show a stored suggestion without calling the model when the task's sources are unchanged.
+  useEffect(() => {
+    if (!usable) return;
+    let active = true;
+    ai.suggest(suggestionRequest(details, language, { cacheOnly: true })).then((result) => {
+      if (active && result) { setState({ result: result as Suggestion }); onResult(result as Suggestion); }
+    }, () => undefined);
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [usable, details, language]);
+  if (!usable) return null;
   async function requestSuggestion() {
-    setState({ loading: true });
+    const force = Boolean(state.result);
+    setState((previous) => ({ ...previous, loading: true, error: false }));
     try {
-      const { action, sourceIds } = await suggest({
-        language, sources: sources.map(({ id, text }) => ({ id, text })),
-      }) as { action: string; sourceIds: string[] };
-      setState({ action, ids: sourceIds });
+      const result = await ai.suggest(suggestionRequest(details, language, { force })) as Suggestion;
+      setState({ result });
+      onResult(result);
     } catch {
-      setState({ error: true });
+      setState((previous) => ({ ...previous, loading: false, error: true }));
     }
   }
+  const { result } = state;
   return <section className="to-ai">
-    <button type="button" disabled={state.loading} onClick={() => void requestSuggestion()}>{copy.suggest}</button>
     <div aria-live="polite">
-      {state.loading && <p>{copy.analyzing}</p>}
-      {state.error && <p role="alert">{copy.aiError}</p>}
-      {state.action && <>
+      {result && <>
         <h3>{copy.suggested}</h3>
-        <p>{state.action}</p>
+        <p>{result.action}</p>
         <ul aria-label={copy.notes}>
-          {sources.filter(({ id }) => state.ids?.includes(id)).map((source) =>
+          {sources.filter(({ id }) => result.sourceIds.includes(id)).map((source) =>
             <li key={source.id}><Link to={source.path}>{source.label}</Link></li>,
           )}
         </ul>
+        <p className="to-muted">
+          {copy.generatedAt} · {new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(new Date(result.createdAt))}
+          {result.cached && <> · {copy.cachedNote}</>}
+        </p>
       </>}
+      {state.loading && <p role="status">{copy.analyzing}</p>}
+      {state.error && <p role="alert">{copy.aiError}</p>}
+    </div>
+    <button type="button" disabled={state.loading} onClick={() => void requestSuggestion()}>{result ? copy.regenerate : copy.suggest}</button>
+  </section>;
+}
+
+type Mode = "confirm" | "cancel" | "send";
+
+function TaskActions({ details, result, copy, ownerName, aiAction, onChanged }: {
+  details: Details; result: Assessment; copy: Copy; ownerName: (id: string) => string;
+  aiAction?: string; onChanged: () => void;
+}) {
+  const { userId } = useHostContext();
+  const { issue } = details;
+  const [mode, setMode] = useState<Mode | null>(null);
+  const [text, setText] = useState("");
+  const [status, setStatus] = useState<"saving" | "saved" | "error" | null>(null);
+  const field = useId();
+  if (settled.includes(result.outcome)) return null;
+  const owner = taskOwner(issue);
+  const confirmBlocker = !owner ? copy.noOwner
+    : owner !== userId ? format(copy.ownerOnly, { name: ownerName(owner) })
+    : result.outcome === "failed" ? copy.failedFirst
+    : blockingSteps.includes(result.next.key) ? copy.resolveFirst
+    : null;
+  const closed = ["done", "cancelled"].includes(issue.status);
+
+  function start(next: Mode) {
+    setMode(next);
+    setStatus(null);
+    setText(next === "send" ? copy.stepComment + (aiAction || nextStepText(result.next, copy)) : "");
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const value = text.trim();
+    if (mode !== "cancel" && !value) return;
+    setStatus("saving");
+    try {
+      if (mode === "confirm") {
+        const body = confirmedDefinition(issue, result.definition, value, copy.confirmTitle);
+        await saveDefinition(issue.id, body, details.document?.latestRevisionId ?? null);
+        if (issue.status !== "done") await updateIssue(issue.id, { status: "done", comment: copy.confirmedComment + value });
+      } else if (mode === "cancel") {
+        await updateIssue(issue.id, { status: "cancelled", comment: value ? copy.cancelledComment + " " + value : copy.cancelledComment });
+      } else if (mode === "send") {
+        await addComment(issue.id, value);
+      }
+      setStatus("saved");
+      setMode(null);
+      onChanged();
+    } catch {
+      setStatus("error");
+    }
+  }
+
+  return <section className="to-actions">
+    <h3>{copy.decide}</h3>
+    {!mode && <div className="to-buttons">
+      <button type="button" disabled={Boolean(confirmBlocker)} aria-describedby={confirmBlocker ? field + "-why" : undefined} onClick={() => start("confirm")}>{copy.confirmDone}</button>
+      <button type="button" onClick={() => start("send")}>{copy.sendStep}</button>
+      {!closed && <button type="button" onClick={() => start("cancel")}>{copy.cancelTask}</button>}
+    </div>}
+    {!mode && confirmBlocker && <p id={field + "-why"} className="to-muted">{confirmBlocker}</p>}
+    {mode && <form onSubmit={(event) => void submit(event)}>
+      <label htmlFor={field}>{mode === "confirm" ? copy.evidenceLabel : mode === "cancel" ? copy.cancelReason : copy.stepLabel}</label>
+      {mode === "confirm" && <p className="to-muted">{copy.evidenceHint}</p>}
+      {mode === "confirm" && result.definition?.criteria.some(({ result: state }) => state === "pending") &&
+        <p className="to-muted">{copy.criteria}: {result.definition.criteria.filter(({ result: state }) => state === "pending").map(({ title }) => title).join(", ")}</p>}
+      <textarea id={field} rows={4} value={text} required={mode !== "cancel"} maxLength={4000} onChange={(event) => setText(event.target.value)} />
+      <div className="to-buttons">
+        <button type="submit" disabled={status === "saving"}>{mode === "confirm" ? copy.confirmSubmit : mode === "cancel" ? copy.cancelSubmit : copy.sendSubmit}</button>
+        <button type="button" onClick={() => setMode(null)}>{copy.back}</button>
+      </div>
+    </form>}
+    <div aria-live="polite">
+      {status === "saving" && <p role="status">{copy.saving}</p>}
+      {status === "saved" && <p role="status">{copy.saved}</p>}
+      {status === "error" && <p role="alert">{copy.actionError}</p>}
     </div>
   </section>;
 }
 
-function TaskDialog({ companyId, id, issue, project, ownerName, close, onChecked }: {
+function TaskDialog({ companyId, id, issue, project, ownerName, close, onChecked, onSuggestion }: {
   companyId: string; id: string; issue: Issue | undefined; project: string; close: () => void;
   ownerName: (id: string) => string; onChecked: (details: Details) => void;
+  onSuggestion: (issueId: string, entry: AiEntry) => void;
 }) {
   const { copy, language } = useCopy();
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useId();
   const [revision, setRevision] = useState(0);
+  const [aiAction, setAiAction] = useState<string>();
   const { data, error } = useDetails(companyId, id, revision);
   const current = data?.issue ?? issue;
   const projectName = current?.project?.name || project;
@@ -137,6 +263,11 @@ function TaskDialog({ companyId, id, issue, project, ownerName, close, onChecked
   useEffect(() => {
     if (data) onChecked(data);
   }, [data, onChecked]);
+  const issueId = data?.issue.id;
+  const handleSuggestion = useCallback((suggestion: Suggestion) => {
+    setAiAction(suggestion.action);
+    if (issueId) onSuggestion(issueId, { action: suggestion.action, createdAt: suggestion.createdAt, stale: false });
+  }, [issueId, onSuggestion]);
   return <dialog ref={ref} className="to-modal" aria-labelledby={heading} onCancel={(event) => {
     event.preventDefault();
     close();
@@ -158,7 +289,9 @@ function TaskDialog({ companyId, id, issue, project, ownerName, close, onChecked
           <p><Next next={result.next} copy={copy} /></p>
           {result.next.owner && <p className="to-muted">{copy.owner} · {ownerName(assignment(result.next.owner))}</p>}
         </section>
-        {!["verified", "cancelled"].includes(result.outcome) && <AiSuggestion key={revision} details={data} language={language} copy={copy} />}
+        {!settled.includes(result.outcome) && <AiSuggestion details={data} language={language} copy={copy} onResult={handleSuggestion} />}
+        <TaskActions details={data} result={result} copy={copy} ownerName={ownerName} aiAction={aiAction}
+          onChanged={() => setRevision((value) => value + 1)} />
         <section>
           <h3>{copy.request}</h3>
           <p className="to-request">{data.issue.description || copy.noDescription}</p>
@@ -195,10 +328,13 @@ function NoCompany() {
   return <p>{copy.selectCompany}</p>;
 }
 
+type List = { key: string; issues: Issue[]; more: boolean; loading: boolean; error?: true };
+
 function CompanyOutcomes({ companyId }: { companyId: string }) {
-  const { copy } = useCopy();
+  const { copy, language } = useCopy();
   const navigation = useHostNavigation();
   const location = useHostLocation();
+  const ai = useAi();
   const query = new URLSearchParams(location.search);
   const term = query.get("q") || "";
   const projectId = query.get("project") || "";
@@ -207,20 +343,89 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
   const period = query.get("period") || "recent";
   const activeId = query.get("task") || "";
   const [revision, setRevision] = useState(0);
-  const [limit, setLimit] = useState(pageSize);
-  const [loaded, setLoaded] = useState<{ revision: number; value: Load<Board> }>();
+  const [searchTerm, setSearchTerm] = useState(term);
+  const [meta, setMeta] = useState<Load<Meta>>({});
+  const [list, setList] = useState<List>({ key: "", issues: [], more: false, loading: true });
+  const [target, setTarget] = useState({ count: pageSize, budget: autoPages });
   const [checked, setChecked] = useState<Record<string, Details>>({});
+  const [suggestions, setSuggestions] = useState<Record<string, AiEntry>>({});
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
+  const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
+  const pager = useRef<{ key: string; streams: Stream[]; controller: AbortController; loading: boolean }>(null);
+  const bulkController = useRef<AbortController>(null);
+  const aiRequested = useRef(new Set<string>());
   const trigger = useRef<HTMLAnchorElement | null>(null);
   const openedInList = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchTerm(term), 300);
+    return () => clearTimeout(timer);
+  }, [term]);
+
   useEffect(() => {
     const controller = new AbortController();
-    getBoard(companyId, controller.signal).then(
-      (data) => { if (!controller.signal.aborted) setLoaded({ revision, value: { data } }); },
-      () => { if (!controller.signal.aborted) setLoaded({ revision, value: { error: true } }); },
+    getMeta(companyId, controller.signal).then(
+      (data) => { if (!controller.signal.aborted) setMeta({ data }); },
+      () => { if (!controller.signal.aborted) setMeta({ error: true }); },
     );
     return () => controller.abort();
   }, [companyId, revision]);
+
+  const loadPage = useCallback(async () => {
+    const state = pager.current;
+    if (!state || state.loading || !hasMore(state.streams)) return;
+    const { key, controller } = state;
+    state.loading = true;
+    setList((previous) => previous.key === key ? { ...previous, loading: true } : previous);
+    try {
+      const page = await nextPage(state.streams, pageSize,
+        (params, offset, limit) => fetchIssuePage(companyId, params, offset, limit, controller.signal));
+      if (controller.signal.aborted) return;
+      setList((previous) => {
+        if (previous.key !== key) return previous;
+        const issues = new Map(previous.issues.map((issue) => [issue.id, issue]));
+        for (const issue of page) issues.set(issue.id, issue);
+        return { key, issues: [...issues.values()], more: hasMore(state.streams), loading: false };
+      });
+      // Definitions refine the outcome badges progressively after the rows are visible.
+      void checkRecordedDefinitions(companyId, page, controller.signal, (details) => {
+        setChecked((previous) => ({ ...previous, [details.issue.id]: details }));
+      }).catch(() => undefined);
+    } catch {
+      if (!controller.signal.aborted) setList((previous) => previous.key === key ? { ...previous, loading: false, error: true } : previous);
+    } finally {
+      state.loading = false;
+    }
+  }, [companyId]);
+
+  const queryKey = JSON.stringify([projectId, searchTerm, resultFilter, period, revision]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const specs = streamSpecs({ projectId, q: searchTerm, outcome: resultFilter, period }, new Date(Date.now() - fourWeeks));
+    pager.current = { key: queryKey, streams: createStreams(specs), controller, loading: false };
+    setList({ key: queryKey, issues: [], more: true, loading: true });
+    setTarget({ count: pageSize, budget: autoPages });
+    void loadPage();
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryKey, loadPage]);
+
+  // Load stored AI suggestions for newly listed tasks.
+  useEffect(() => {
+    if (!ai.enabled) return;
+    const pending = list.issues.filter((issue) => issue.createdAt && !aiRequested.current.has(issue.id));
+    if (!pending.length) return;
+    pending.forEach(({ id }) => aiRequested.current.add(id));
+    for (let offset = 0; offset < pending.length; offset += 100) {
+      const items = pending.slice(offset, offset + 100).map((issue) => ({ id: issue.id, createdAt: issue.createdAt, basis: activityBasis(issue) }));
+      ai.cached({ items }).then((result) => {
+        setSuggestions((previous) => ({ ...previous, ...(result as Record<string, AiEntry>) }));
+      }, () => undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ai.enabled, list.issues]);
+
   useEffect(() => {
     if (activeId || !trigger.current) return;
     const target = trigger.current.isConnected ? trigger.current : heading.current;
@@ -228,26 +433,60 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
     trigger.current = null;
     openedInList.current = false;
   }, [activeId]);
-  const onChecked = useMemo(() => (data: Details) => {
+
+  const onChecked = useCallback((data: Details) => {
     setChecked((previous) => ({ ...previous, [data.issue.id]: data }));
   }, []);
-  const board = loaded?.revision === revision ? loaded.value : {};
-  const projects = new Map(board.data?.projects.map((project) => [project.id, project.name]));
-  const owners = new Map([...(board.data?.agents ?? []), ...(board.data?.people ?? [])].map(({ id, name }) => [id, name]));
+  const onSuggestion = useCallback((issueId: string, entry: AiEntry) => {
+    setSuggestions((previous) => ({ ...previous, [issueId]: entry }));
+  }, []);
+
+  const projects = new Map(meta.data?.projects.map((project) => [project.id, project.name]));
+  const owners = new Map([...(meta.data?.agents ?? []), ...(meta.data?.people ?? [])].map(({ id, name }) => [id, name]));
   const ownerName = (id: string) => id ? owners.get(id) ?? copy.unknownOwner : copy.unassigned;
-  const items = (board.data?.issues ?? []).map((issue) => {
-    const detail = checked[issue.id] ?? board.data?.verifiedSources[issue.id];
-    return { issue, ...assess(detail?.issue ?? issue, detail) };
-  }).filter(({ issue, outcome, next }) => {
-    if (projectId && issue.projectId !== projectId) return false;
+  const current = list.key === queryKey;
+  const items = (current ? list.issues : []).map((listed) => {
+    const detail = checked[listed.id];
+    const issue = detail?.issue ?? listed;
+    return { issue, ...assess(issue, detail) };
+  }).filter(({ outcome, next }) => {
     if (resultFilter && outcome !== resultFilter) return false;
     if (ownerId && (assignment(next.owner) || "unassigned") !== ownerId) return false;
-    const historical = ["done", "cancelled"].includes(issue.status);
-    if (period === "recent" && historical && Date.parse(issue.lastActivityAt ?? issue.updatedAt) < Date.now() - fourWeeks) return false;
-    const haystack = [issue.identifier, issue.title, projects.get(issue.projectId ?? "")].join(" ").toLocaleLowerCase();
-    return haystack.includes(term.trim().toLocaleLowerCase());
-  }).sort((a, b) => Date.parse(b.issue.lastActivityAt ?? b.issue.updatedAt) - Date.parse(a.issue.lastActivityAt ?? a.issue.updatedAt));
-  const selectedIssue = board.data?.issues.find(({ id, identifier }) => activeId === id || activeId === identifier);
+    return true;
+  }).sort((a, b) => Date.parse(activityBasis(b.issue)) - Date.parse(activityBasis(a.issue)));
+  const selectedIssue = list.issues.find(({ id, identifier }) => activeId === id || activeId === identifier);
+
+  // Keep loading server pages while client-side filters leave fewer rows than requested.
+  useEffect(() => {
+    if (!current || list.loading || list.error || !list.more || items.length >= target.count || target.budget <= 0) return;
+    setTarget((previous) => ({ ...previous, budget: previous.budget - 1 }));
+    void loadPage();
+  }, [current, list.loading, list.error, list.more, items.length, target, loadPage]);
+
+  const refreshSuggestion = useCallback(async (issue: Issue, signal?: AbortSignal) => {
+    setBusy((previous) => ({ ...previous, [issue.id]: true }));
+    try {
+      const details = await getDetails(companyId, issue.id, signal ?? new AbortController().signal, true);
+      if (!details.issue.createdAt) return;
+      const result = await ai.suggest(suggestionRequest(details, language, { force: true })) as Suggestion;
+      setSuggestions((previous) => ({ ...previous, [issue.id]: { action: result.action, createdAt: result.createdAt, stale: false } }));
+    } finally {
+      setBusy((previous) => ({ ...previous, [issue.id]: false }));
+    }
+  }, [ai, companyId, language]);
+
+  async function refreshAll() {
+    const targets = items.filter(({ outcome }) => !settled.includes(outcome)).map(({ issue }) => issue);
+    const controller = new AbortController();
+    bulkController.current = controller;
+    setBulk({ done: 0, total: targets.length });
+    for (const [index, issue] of targets.entries()) {
+      if (controller.signal.aborted) break;
+      await refreshSuggestion(issue, controller.signal).catch(() => undefined);
+      setBulk({ done: index + 1, total: targets.length });
+    }
+    setBulk(null);
+  }
 
   function to(key: string, value: string) {
     const params = new URLSearchParams(location.search);
@@ -257,7 +496,6 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
   }
 
   function filter(key: string, value: string) {
-    setLimit(pageSize);
     navigation.navigate(to(key, value), { replace: true });
   }
 
@@ -274,11 +512,24 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
     else navigation.navigate(to("task", ""), { replace: true });
   }
 
+  function reload() {
+    bulkController.current?.abort();
+    aiRequested.current.clear();
+    setChecked({});
+    setSuggestions({});
+    setRevision((value) => value + 1);
+  }
+
   return <main className="to-page">
     <style>{styles}</style>
     <header className="to-heading">
       <div><h1 ref={heading} tabIndex={-1}>{copy.title}</h1><p className="to-muted">{copy.subtitle}</p></div>
-      <button type="button" onClick={() => { setChecked({}); setRevision((value) => value + 1); }}>{copy.refresh}</button>
+      <div className="to-buttons">
+        {ai.enabled && (bulk
+          ? <button type="button" onClick={() => bulkController.current?.abort()}>{copy.stop}</button>
+          : <button type="button" disabled={!items.length} onClick={() => void refreshAll()}>{copy.refreshAllAi}</button>)}
+        <button type="button" onClick={reload}>{copy.refresh}</button>
+      </div>
     </header>
     <div className="to-filters">
       <label>{copy.search}<input name="search" type="search" autoComplete="off" placeholder={copy.searchHint} value={term} onChange={(event) => filter("q", event.target.value)} /></label>
@@ -298,29 +549,47 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
         <option value="recent">{copy.recent}</option><option value="all">{copy.anyTime}</option>
       </select></label>
     </div>
-    {board.error && <p role="alert">{copy.overviewError}</p>}
-    {!board.data && !board.error && <p role="status">{copy.loading}</p>}
-    {board.data && <>
-      <p className="to-muted to-caption">{copy.presentation}</p>
-      {!items.length ? <p role="status">{copy.empty}</p> : <ul className="to-list">
-        {items.slice(0, limit).map(({ issue, outcome, next }) => {
+    <div aria-live="polite">{bulk && <p role="status">{format(copy.refreshingAi, bulk)}</p>}</div>
+    {current && list.error && !list.issues.length && <p role="alert">{copy.overviewError}</p>}
+    {(!current || (list.loading && !list.issues.length)) && <p role="status">{copy.loading}</p>}
+    {current && list.issues.length > 0 && <>
+      <p className="to-muted to-caption">{copy.presentation} {format(copy.loadedCount, { count: list.issues.length })}{list.more && " · " + copy.moreAvailable}</p>
+      {!items.length && !list.loading ? <p role="status">{copy.empty}</p> : <ul className="to-list">
+        {items.map(({ issue, outcome, next }) => {
           const project = projects.get(issue.projectId ?? "");
+          const suggestion = suggestions[issue.id];
+          const stale = suggestion?.stale;
           return <li key={issue.id} className="to-row">
             <div className="to-row-task">
               <p className="to-muted"><span translate="no">{issue.identifier}</span>{project && " · " + project}</p>
               <a href={navigation.resolveHref(to("task", issue.id))} onClick={(event) => open(event, issue.id)}>{issue.title}</a>
             </div>
             <div><Badge outcome={outcome} copy={copy} /></div>
-            <div><Next next={next} copy={copy} />
+            <div>
+              <Next next={next} copy={copy} />
               {next.owner && <p className="to-muted">{ownerName(assignment(next.owner))}</p>}
+              {suggestion && !settled.includes(outcome) && <p className="to-ai-line" data-stale={stale || undefined}>
+                <span className="to-muted">{copy.suggested}{stale && " · " + copy.outdated}:</span> {suggestion.action}
+              </p>}
+            </div>
+            <div className="to-row-tools">
+              {ai.enabled && !settled.includes(outcome) && issue.createdAt &&
+                <button type="button" className="to-icon" title={copy.refreshAi} aria-label={copy.refreshAi + ": " + issue.title}
+                  disabled={busy[issue.id] || Boolean(bulk)} onClick={() => void refreshSuggestion(issue).catch(() => undefined)}>
+                  <span aria-hidden="true" data-spin={busy[issue.id] || undefined}>↻</span>
+                </button>}
             </div>
           </li>;
         })}
       </ul>}
-      {items.length > limit && <button className="to-more" type="button" onClick={() => setLimit((value) => value + pageSize)}>{copy.showMore}</button>}
+      {list.loading && <p role="status">{copy.loadingMore}</p>}
+      {list.error && <p role="alert">{copy.overviewError}</p>}
+      {list.more && !list.loading && <button className="to-more" type="button"
+        onClick={() => setTarget({ count: items.length + pageSize, budget: autoPages })}>{copy.showMore}</button>}
     </>}
     {activeId && <TaskDialog key={activeId} companyId={companyId} id={activeId} issue={selectedIssue}
-      project={projects.get(selectedIssue?.projectId ?? "") ?? ""} ownerName={ownerName} close={close} onChecked={onChecked} />}
+      project={projects.get(selectedIssue?.projectId ?? "") ?? ""} ownerName={ownerName} close={close}
+      onChecked={onChecked} onSuggestion={onSuggestion} />}
   </main>;
 }
 

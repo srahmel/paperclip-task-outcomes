@@ -17,6 +17,7 @@ export type Issue = Related & {
   description: string | null;
   createdByUserId?: string | null;
   responsibleUserId?: string | null;
+  createdAt?: string;
   updatedAt: string;
   lastActivityAt?: string;
   blockedBy?: Related[];
@@ -31,6 +32,7 @@ export type IssueDocument = {
   updatedByUserId: string | null;
   updatedByAgentId: string | null;
   updatedAt: string;
+  latestRevisionId?: string | null;
 };
 
 export type Approval = { id: string; status: string };
@@ -153,4 +155,29 @@ export function suggestionSources(details: Details): Source[] {
       text: comment.body.slice(0, 900), path: path + "#comment-" + encodeURIComponent(comment.id),
     }));
   return sources;
+}
+
+/** The user whose confirmation counts for the Definition of Done. */
+export function taskOwner(issue: Issue) {
+  return issue.responsibleUserId || issue.createdByUserId || null;
+}
+
+/**
+ * Build the Definition of Done body for a completion confirmed by the task owner.
+ * Pending criteria take the confirmation as evidence; a failed criterion blocks confirmation.
+ */
+export function confirmedDefinition(issue: Issue, current: Definition | null, evidence: string, title: string): string {
+  const note = evidence.trim();
+  if (!note) throw new Error("Evidence required");
+  if (current?.criteria.some(({ result }) => result === "failed")) throw new Error("A failed criterion needs corrective work");
+  const criteria: Criterion[] = current
+    ? current.criteria.map((criterion) => criterion.result === "pending" ? { ...criterion, result: "passed", evidence: note } : criterion)
+    : [{ title, result: "passed", evidence: note }];
+  const body = { version: 1, title: issue.title, scope: issue.description ?? "", criteria };
+  return "```json\n" + JSON.stringify(body, null, 2) + "\n```";
+}
+
+/** The version of an issue a cached suggestion was made for. */
+export function activityBasis(issue: Pick<Issue, "lastActivityAt" | "updatedAt">) {
+  return issue.lastActivityAt ?? issue.updatedAt;
 }

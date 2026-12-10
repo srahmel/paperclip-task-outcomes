@@ -24,7 +24,7 @@
   margin: 1.25rem 0 .75rem;
 }
 .to-filters label { display: grid; gap: .35rem; min-width: 0; font-size: .82rem; font-weight: 500; }
-.to-filters input, .to-filters select, .to-page button, .to-modal button, .to-modal > footer a {
+.to-filters input, .to-filters select, .to-page button, .to-actions textarea, .to-modal button, .to-modal > footer a {
   background: var(--background);
   color: var(--foreground);
   border: 1px solid var(--border);
@@ -37,7 +37,7 @@
 .to-filters select { text-overflow: ellipsis; }
 .to-page button, .to-modal button { cursor: pointer; touch-action: manipulation; }
 .to-page button:hover, .to-modal button:hover, .to-modal > footer a:hover { background: var(--accent); }
-.to-modal button:disabled { opacity: .65; cursor: wait; }
+.to-page button:disabled, .to-modal button:disabled { opacity: .65; cursor: not-allowed; }
 .to-page :focus-visible, .to-modal :focus-visible, .to-inline :focus-visible {
   outline: 2px solid var(--ring, currentColor);
   outline-offset: 2px;
@@ -47,7 +47,7 @@
 .to-list { list-style: none; margin: .65rem 0; padding: 0; border-top: 1px solid var(--border); }
 .to-row {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 5fr);
+  grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) minmax(0, 5fr) 2.5rem;
   align-items: center;
   gap: .8rem 1rem;
   padding: .65rem .5rem;
@@ -73,6 +73,32 @@
   background: color-mix(in srgb, darkorange 12%, var(--background));
 }
 .to-more { margin-top: .5rem; }
+.to-buttons { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.to-ai-line {
+  font-size: .85rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.to-ai-line[data-stale] { opacity: .7; }
+.to-row-tools { display: flex; justify-content: flex-end; }
+.to-page .to-icon { min-width: 2.25rem; padding: .25rem; line-height: 1; }
+.to-icon [data-spin] { display: inline-block; animation: to-spin 1s linear infinite; }
+@keyframes to-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .to-icon [data-spin] { animation: none; } }
+.to-actions form { display: grid; gap: .5rem; }
+.to-actions label { font-weight: 500; }
+.to-actions textarea {
+  background: var(--background);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--radius, .5rem);
+  padding: .5rem .65rem;
+  font: inherit;
+  resize: vertical;
+}
+.to-modal .to-ai button { margin-top: .5rem; }
 .to-modal {
   position: fixed;
   inset: 0;
