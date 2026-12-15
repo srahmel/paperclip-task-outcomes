@@ -1,10 +1,12 @@
-import { activityBasis, readDefinition, type Approval, type Comment, type Issue, type IssueDocument } from "./outcomes.ts";
+import { activityBasis, readDefinition, stuckRuns, type Approval, type Comment, type Issue, type IssueDocument, type RunRecord } from "./outcomes.ts";
 
 export type Work = Issue & {
   visibility: string; scope: string; priority?: string; originKind?: string;
   hiddenAt?: string | null; privacyRootIssueId?: string | null; privacyParentIssueId?: string | null;
   executionRunId?: string | null; monitorNextCheckAt?: string | null;
   descriptionTruncated?: boolean;
+  /** The latest runs, newest first. Read only for agent-assigned open work. */
+  recentRuns?: RunRecord[];
   activeRecoveryAction?: { status: string; kind: string; cause?: string; ownerType?: string } | null;
   blockerAttention?: Issue["blockerAttention"] & {
     state?: string; terminalBlockerIssueId?: string | null; directBlockerIssueId?: string | null;
@@ -18,7 +20,8 @@ export type RecordSet = {
   issue: Work; comments: Comment[]; approvals: (Approval & { updatedAt?: string })[];
   decisions: Decision[]; document: IssueDocument | null;
 };
-export type Reason = "handoff" | "access" | "answered" | "evidence" | "scope" | "failed" | "stale" | "unowned" | "stopped" | "definition";
+export type Reason = "handoff" | "access" | "answered" | "evidence" | "scope" | "failed" | "stale" | "unowned" | "stopped" | "definition" |
+  "waiting" | "stuck";
 export type Finding = { reason: Reason; source: Work; commentId?: string };
 export type ReviewCase = { root: Work; findings: Finding[]; priority: number; pending: number; since: string };
 export type Report = { cases: ReviewCase[]; skipped: number; checked: number; partial: boolean };
@@ -33,18 +36,18 @@ export function visible(i: Work, company: string, projects: Set<string>) {
 const active = (i: Work) => Boolean(i.executionRunId || (i.activeRun && ["queued", "running"].includes(i.activeRun.status)));
 const scheduled = (i: Work, now: number) => Date.parse(i.monitorNextCheckAt ?? "") > now;
 const strength: Record<Reason, number> = {
-  failed: 100, scope: 90, answered: 85, evidence: 80, access: 75, handoff: 70,
+  failed: 100, stuck: 97, waiting: 95, scope: 90, answered: 85, evidence: 80, access: 75, handoff: 70,
   definition: 60, unowned: 55, stopped: 50, stale: 45,
 };
 const day = 86_400_000;
 
-// Compare at the same time of day after two weekdays. A weekend does not consume the wait.
-export function overdue(i: Work, now: number) {
+// Compare at the same time of day after the given weekdays. A weekend does not consume the wait.
+export function overdue(i: Work, now: number, weekdays = 2) {
   const followUp = Date.parse(i.monitorNextCheckAt ?? "");
   if (Number.isFinite(followUp)) return followUp <= now;
   let due = Date.parse(activityBasis(i));
   if (!Number.isFinite(due)) return false;
-  for (let days = 0; days < 2;) {
+  for (let days = 0; days < weekdays;) {
     due += day;
     if (![0, 6].includes(new Date(due).getUTCDay())) days++;
   }
@@ -108,6 +111,8 @@ function inspect(group: RecordSet[], root: Work, now: number): ReviewCase | null
         }
       }
     }
+    // Repeated failures surface even while a retry runs, because the retry usually repeats them.
+    if (i.status !== "done" && stuckRuns(i.recentRuns).stuck) add("stuck", i);
     if (i.status === "done" || active(i) || waiting(r) || scheduled(i, now)) continue;
     const linked = refs(r);
     const related = open.filter(t => linked.includes(t.issue.id) || refs(t).includes(i.id));
@@ -121,6 +126,8 @@ function inspect(group: RecordSet[], root: Work, now: number): ReviewCase | null
       if (recovery?.status === "active" && access.test(recovery.kind + " " + recovery.cause)) add("access", i);
       if (resolved(r, now) && (!linked.length || technicalWait)) add("answered", i);
     }
+    // A person's open task that holds up other work and has been idle for a weekday.
+    if (i.assigneeUserId && open.some(other => refs(other).includes(i.id)) && overdue(i, now, 1)) add("waiting", i);
     if (i.assigneeUserId && (lookup.test(i.title + " " + i.description) ||
         open.some(other => refs(other).includes(i.id)))) {
       add("handoff", i);

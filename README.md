@@ -14,6 +14,8 @@ Open **Task Outcomes → Blockers** to review work that may need intervention. S
 
 The scanner groups visible open parents, children and dependencies, including a dependency marked as covered whose last step is a user assignment. It ranks groups by task priority, then by the strongest finding and age. It checks active assignments, reviews, blocked work and completed tasks with a recorded Definition of Done updated on a task in the last seven days. It excludes private tasks and projects, hidden tasks, chats, uncommitted backlog and routine executions.
 
+- A person's open task that holds up other work and shows no activity for one weekday is listed as **Waiting on a person**. It ranks above scope and evidence checks, because Paperclip treats a dependency assigned to a person as covered and shows no Inbox card for it.
+- For agent-assigned open work, the scanner reads the latest runs. Two consecutive runs without success, or one run that failed with `configuration_incomplete`, are listed as **Execution keeps failing**, even while a retry runs. An unreadable run history omits only this check.
 - A scheduled follow-up takes precedence over the default two-weekday inactivity check. A current run, queue entry or outstanding decision suppresses duplicate follow-up on that branch.
 - The scanner checks owner-recorded criteria for failed or missing results, including closed tasks with pending checks. English and German wording about deferred work, access errors and optional requests in the latest five comments provides review hints. Matching deployment or revision references can point to existing evidence.
 - A finding requests verification. It cannot establish that an account has access, certify a delivery, grant an approval or act on a task. Always follow the source links. Incomplete reads are marked as partial.
@@ -53,7 +55,7 @@ The worker stores one suggestion per task in plugin state, keyed by a fingerprin
 
 ## Overview and decisions
 
-The overview loads tasks page by page from Paperclip, newest activity first. Search, project, period and outcome narrow the server query. **Last 4 weeks** keeps every open task and adds tasks closed in that period. Definitions of Done are checked in the background for the loaded page, so outcome badges can refine after the rows appear.
+The overview loads tasks page by page from Paperclip, newest activity first. For each page it reads the assignment of terminal blockers and the latest runs of agent-assigned open tasks. A dependency assigned to you reads **Waiting on you**. Repeated unsuccessful runs replace the wait for the active run. Search, project, period and outcome narrow the server query. **Last 4 weeks** keeps every open task and adds tasks closed in that period. Definitions of Done are checked in the background for the loaded page, so outcome badges can refine after the rows appear.
 
 The task dialog offers three decisions through the viewer's own Paperclip access:
 

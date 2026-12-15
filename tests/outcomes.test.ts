@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { assess, suggestionSources, type Details, type Issue } from "../src/outcomes.ts";
+import { assess, stuckRuns, suggestionSources, type Details, type Issue } from "../src/outcomes.ts";
 
 const issue: Issue = {
   id: "issue", companyId: "company", identifier: "DEMO-1", title: "Verify the staging release",
@@ -53,4 +53,32 @@ test("AI source references are bounded and omit deleted comments", () => {
   assert.equal(sources.at(0)?.id, "request");
   assert.equal(sources.find(({ id }) => id === "comment-1")?.text.length, 900);
   assert.equal(sources.find(({ id }) => id === "comment-1")?.path, "/issues/DEMO-1#comment-8");
+});
+
+test("A terminal blocker takes its assignment from the resolved record, not the summary", () => {
+  // The terminal-blocker summary carries only id, identifier and title (HUM-1312 waiting on HUM-1325).
+  const blocked: Issue = { ...issue, status: "blocked", blockerAttention: {
+    unresolvedBlockerCount: 1, terminalBlocker: { id: "lookup", identifier: "DEMO-3", title: "Provide deployment names" } as never,
+  } };
+  assert.equal(assess(blocked).next.owner?.assigneeUserId, undefined);
+  const record = { id: "lookup", identifier: "DEMO-3", title: "Provide deployment names", status: "todo", assigneeUserId: "person" };
+  const next = assess(blocked, undefined, { blockers: new Map([["lookup", record]]) }).next;
+  assert.equal(next.key, "dependency");
+  assert.equal(next.owner?.assigneeUserId, "person");
+  assert.equal(next.related?.status, "todo");
+});
+
+test("Repeated unsuccessful runs replace waiting for the next run", () => {
+  const open: Issue = { ...issue, status: "in_progress", assigneeAgentId: "worker" };
+  const running = { status: "running" };
+  const timeout = { status: "timed_out", errorCode: "timeout" };
+  assert.deepEqual(stuckRuns([running, timeout, timeout, { status: "succeeded" }]), { count: 2, errorCode: "timeout", stuck: true });
+  assert.equal(stuckRuns([running, timeout, { status: "succeeded" }]).stuck, false);
+  assert.equal(stuckRuns([{ status: "failed", errorCode: "configuration_incomplete" }]).stuck, true);
+  assert.equal(stuckRuns([{ status: "succeeded" }, timeout, timeout]).stuck, false);
+  const result = assess(open, { ...details, issue: open, document: null, runs: [{ id: "run", status: "running" }] },
+    { history: [running, timeout, timeout] });
+  assert.equal(result.next.key, "checkRuns");
+  assert.equal(result.runs.count, 2);
+  assert.equal(assess({ ...open, status: "done" }, undefined, { history: [timeout, timeout] }).next.key, "collectEvidence");
 });

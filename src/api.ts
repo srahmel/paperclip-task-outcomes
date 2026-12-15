@@ -1,4 +1,7 @@
-import { DEFINITION_KEY, type Approval, type Comment, type Details, type Issue, type IssueDocument, type Run } from "./outcomes.ts";
+import {
+  DEFINITION_KEY, type Approval, type Comment, type Context, type Details, type Issue, type IssueDocument,
+  type Related, type Run, type RunRecord,
+} from "./outcomes.ts";
 import { eachLimited, type StreamSpec } from "./paging.ts";
 
 type Named = { id: string; name: string };
@@ -83,14 +86,58 @@ export async function getDetails(company: string, id: string, signal: AbortSigna
   const base = "/issues/" + encodeURIComponent(id);
   const issue = await get<Issue>(base, signal);
   if (issue.companyId !== company) throw new Error("Issue outside active company.");
-  const [children, approvals, documents, comments, runs] = await Promise.all([
+  const [children, approvals, documents, comments, runs, context] = await Promise.all([
     listChildren(company, issue.id, signal),
     get<Approval[]>(base + "/approvals", signal),
     get<IssueDocument[]>(base + "/documents", signal),
     includeComments ? get<Comment[]>(base + "/comments", signal) : Promise.resolve([]),
     get<Run[]>(base + "/live-runs", signal),
+    issueContext(company, issue, signal),
   ]);
-  return { issue, children, approvals, document: documents.find((doc) => doc.key === DEFINITION_KEY) ?? null, comments, runs };
+  return { issue, children, approvals, document: documents.find((doc) => doc.key === DEFINITION_KEY) ?? null, comments, runs, context };
+}
+
+const historyLength = 5;
+const needsHistory = (issue: Issue) => Boolean(issue.assigneeAgentId) && !["done", "cancelled", "backlog"].includes(issue.status);
+
+/** The latest runs of an agent-assigned open issue, newest first. Unreadable history counts as none. */
+async function runHistory(issue: Issue, signal: AbortSignal): Promise<RunRecord[]> {
+  if (!needsHistory(issue)) return [];
+  const runs = await get<RunRecord[]>("/issues/" + encodeURIComponent(issue.id) + "/runs", signal).catch(() => []);
+  return Array.isArray(runs) ? runs.slice(0, historyLength) : [];
+}
+
+/** The terminal blocker's own record when the issue's direct dependencies do not name its assignment. */
+async function blockerRecord(company: string, issue: Issue, signal: AbortSignal): Promise<Related | null> {
+  const terminal = issue.blockerAttention?.terminalBlocker;
+  if (!terminal || issue.blockedBy?.some(({ id }) => id === terminal.id)) return null;
+  return readRelated(company, terminal.id, signal);
+}
+
+async function readRelated(company: string, issueId: string, signal: AbortSignal): Promise<Related | null> {
+  const record = await get<Issue>("/issues/" + encodeURIComponent(issueId), signal).catch(() => null);
+  if (!record || record.companyId !== company) return null;
+  const { id, identifier, title, status, assigneeAgentId, assigneeUserId } = record;
+  return { id, identifier, title, status, assigneeAgentId, assigneeUserId };
+}
+
+async function issueContext(company: string, issue: Issue, signal: AbortSignal): Promise<Context> {
+  const [history, blocker] = await Promise.all([runHistory(issue, signal), blockerRecord(company, issue, signal)]);
+  return { history, blockers: new Map(blocker ? [[blocker.id, blocker]] : []) };
+}
+
+/** Context for the rows of one overview page, read with the viewer's session and bounded concurrency. */
+export async function pageContexts(company: string, issues: Issue[], signal: AbortSignal, onContext: (id: string, context: Context) => void) {
+  const blockers = new Map<string, Promise<Related | null>>();
+  await eachLimited(issues.filter((issue) => needsHistory(issue) || issue.blockerAttention?.terminalBlocker), 4, async (issue) => {
+    const terminal = issue.blockerAttention?.terminalBlocker;
+    const listed = terminal && issue.blockedBy?.some(({ id }) => id === terminal.id);
+    if (terminal && !listed && !blockers.has(terminal.id)) blockers.set(terminal.id, readRelated(company, terminal.id, signal));
+    const [history, blocker] = await Promise.all([
+      runHistory(issue, signal), terminal && !listed ? blockers.get(terminal.id)! : Promise.resolve(null),
+    ]);
+    if (!signal.aborted) onContext(issue.id, { history, blockers: new Map(blocker ? [[blocker.id, blocker]] : []) });
+  }, signal);
 }
 
 export function updateIssue(id: string, body: { status?: string; comment?: string }) {

@@ -38,6 +38,8 @@ export type IssueDocument = {
 export type Approval = { id: string; status: string };
 export type Comment = { id: string; body: string; createdAt: string; deletedAt?: string | null };
 export type Run = { id: string; status: string; agentId?: string | null };
+/** A run from the issue's run history, newest first. */
+export type RunRecord = { runId?: string; status: string; errorCode?: string | null; startedAt?: string | null };
 export type Criterion = { title: string; result: "passed" | "pending" | "failed"; evidence: string };
 export type Definition = { criteria: Criterion[]; document: IssueDocument };
 export type Details = {
@@ -47,12 +49,40 @@ export type Details = {
   document: IssueDocument | null;
   comments: Comment[];
   runs: Run[];
+  context?: Context;
 };
 
 type Action = "noAction" | "dependency" | "child" | "approval" | "approvalFollowUp" |
   "running" | "queued" | "resolveBlocker" | "correctDelivery" | "checkDelivery" | "collectEvidence" |
-  "continueWork" | "assignOwner";
+  "continueWork" | "assignOwner" | "checkRuns";
 export type NextStep = { key: Action; related?: Related; owner?: Assignment; approval?: Approval };
+
+/** Facts read outside the issue record: resolved blocker assignments and the issue's run history. */
+export type Context = { blockers?: ReadonlyMap<string, Related>; history?: RunRecord[] };
+
+const unsuccessful = ["failed", "timed_out"];
+
+/**
+ * Consecutive finished runs without success, newest first, ignoring a run still queued or running.
+ * A configuration failure counts as stuck on its own, because a retry repeats it.
+ */
+export function stuckRuns(history: RunRecord[] | undefined) {
+  const finished = (history ?? []).filter(({ status }) => !["queued", "running"].includes(status));
+  let count = 0;
+  for (const run of finished) {
+    if (!unsuccessful.includes(run.status)) break;
+    count++;
+  }
+  const configuration = finished[0]?.errorCode === "configuration_incomplete";
+  return { count, errorCode: count ? finished[0].errorCode ?? null : null, stuck: count >= 2 || (count >= 1 && configuration) };
+}
+
+/** The blocking issue with its assignment, which the terminal-blocker summary omits. */
+function withAssignment(blocker: Related | { id: string; identifier: string; title: string } | undefined, issue: Issue, context?: Context) {
+  if (!blocker) return undefined;
+  const listed = issue.blockedBy?.find(({ id }) => id === blocker.id);
+  return { status: "", ...blocker, ...context?.blockers?.get(blocker.id), ...listed } as Related;
+}
 
 export function readDefinition(issue: Issue, document: IssueDocument | null): Definition | null {
   if (!document || document.issueId !== issue.id || document.key !== DEFINITION_KEY) return null;
@@ -84,12 +114,14 @@ function isClosed(issue: Related): boolean {
   return ["done", "cancelled"].includes(issue.status);
 }
 
-export function assess(issue: Issue, details?: Details) {
+export function assess(issue: Issue, details?: Details, given?: Context) {
+  const context = given ?? details?.context;
   const definition = readDefinition(issue, details?.document ?? null);
   const requiredApprovals = details?.approvals ?? [];
   const pendingApproval = requiredApprovals.find(({ status }) => status === "pending") ??
     requiredApprovals.find(({ status }) => status !== "approved" && status !== "cancelled");
-  const blocker = issue.blockerAttention?.terminalBlocker ?? issue.blockedBy?.find((item) => !isClosed(item));
+  const blocker = withAssignment(issue.blockerAttention?.terminalBlocker ?? issue.blockedBy?.find((item) => !isClosed(item)), issue, context);
+  const runs = stuckRuns(context?.history);
   const child = details?.children.find((item) => !isClosed(item));
   const activeRun = details?.runs.find(({ status }) => ["queued", "running"].includes(status)) ?? issue.activeRun;
   const blocked = Boolean(blocker || child || issue.blockerAttention?.unresolvedBlockerCount || issue.status === "blocked");
@@ -107,6 +139,7 @@ export function assess(issue: Issue, details?: Details) {
   else if (child) next = { key: "child", related: child, owner: child };
   else if (pendingApproval?.status === "pending") next = { key: "approval", approval: pendingApproval };
   else if (pendingApproval) next = { key: "approvalFollowUp", approval: pendingApproval, owner: issue };
+  else if (runs.stuck && !isClosed(issue)) next = { key: "checkRuns", owner: issue };
   else if (activeRun) next = { key: activeRun.status === "queued" ? "queued" : "running", owner: issue };
   else if (blocked) next = { key: "resolveBlocker", owner: issue };
   else if (outcome === "failed") next = { key: "correctDelivery", owner: issue };
@@ -119,7 +152,7 @@ export function assess(issue: Issue, details?: Details) {
   };
   else if (issue.assigneeAgentId || issue.assigneeUserId) next = { key: "continueWork", owner: issue };
   else next = { key: "assignOwner" };
-  return { outcome, next, definition };
+  return { outcome, next, definition, runs };
 }
 
 export type Source = { id: string; label: string; text: string; path: string };

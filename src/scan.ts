@@ -1,4 +1,4 @@
-import { DEFINITION_KEY, type IssueDocument, type Comment, type Run } from "./outcomes.ts";
+import { DEFINITION_KEY, type IssueDocument, type Comment, type Run, type RunRecord } from "./outcomes.ts";
 import { review, visible, type Work, type RecordSet, type Report } from "./blockers.ts";
 import { eachLimited } from "./paging.ts";
 
@@ -68,6 +68,11 @@ export async function scan(company: string, read: Read, options: Options = {}): 
       }
       if (listed.activeRun && !issue.activeRun) issue.activeRun = listed.activeRun;
       const record: RecordSet = { issue, document: doc, comments: [], approvals: [], decisions: [] };
+      if (issue.status !== "done" && issue.assigneeAgentId) {
+        // Run history is advisory. An unreadable history only omits the repeated-failure check.
+        const history = await read<RunRecord[]>(path + "/runs").catch(() => []);
+        issue.recentRuns = Array.isArray(history) ? history.slice(0, 5) : [];
+      }
       if (issue.status !== "done" && !issue.activeRun && !issue.executionRunId) {
         const [approvals, decisions, notes, runs] = await Promise.all([
           read<RecordSet["approvals"]>(path + "/approvals"), read<RecordSet["decisions"]>(path + "/interactions"),

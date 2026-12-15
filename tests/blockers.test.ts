@@ -171,3 +171,50 @@ test("an index entry without an owner still finds an owner-confirmed definition 
   assert.equal(result.checked,1);
   assert.equal(result.cases[0].findings[0].reason,"scope");
 });
+
+test("a person's idle task that holds up other work becomes the leading finding", () => {
+  // HUM-1325: assigned to a person on 14 December and blocking HUM-1312 without activity since.
+  const {parent, plan, lookup} = chain();
+  lookup.issue.updatedAt = "2026-02-06T09:00Z";
+  const cases = review([parent, plan, lookup], now);
+  assert.equal(cases.length, 1);
+  assert.equal(cases[0].findings[0].reason, "waiting");
+  assert.equal(cases[0].findings[0].source.id, "3");
+  lookup.issue.updatedAt = "2026-02-09T13:00Z";
+  assert.ok(!reasons(parent, plan, lookup).includes("waiting"), "less than one weekday idle");
+  lookup.issue.updatedAt = "2026-02-06T09:00Z";
+  lookup.decisions.push({status: "pending"});
+  assert.ok(!reasons(parent, plan, lookup).includes("waiting"), "an open decision is already in the inbox");
+});
+
+test("repeated failed runs surface even while a retry is active", () => {
+  // HUM-1443: two timeouts and a third run started on the same task.
+  const task = row("1", {status: "in_progress", scope: "agent", executionRunId: "retry",
+    recentRuns: [{status: "running"}, {status: "timed_out", errorCode: "timeout"}, {status: "timed_out", errorCode: "timeout"}]});
+  assert.deepEqual(reasons(task), ["stuck"]);
+  // HUM-1442: one configuration failure is enough, because a retry repeats it.
+  const configured = row("2", {status: "blocked", recentRuns: [{status: "failed", errorCode: "configuration_incomplete"}]});
+  assert.equal(reasons(configured)[0], "stuck");
+  task.issue.recentRuns = [{status: "running"}, {status: "timed_out"}, {status: "succeeded"}];
+  assert.deepEqual(reasons(task), []);
+});
+
+test("the scan reads run history for agent work and tolerates an unreadable history", async () => {
+  const task = row("1", {status: "in_progress", scope: "agent", executionRunId: "retry"});
+  const paths: string[] = [];
+  const read = async (path: string) => {
+    paths.push(path);
+    if (path.endsWith("/projects")) return [{id: "project", visibility: "open"}];
+    if (path.includes("/issues?")) return path.includes("status=done") ? [] : [task.issue];
+    if (path.includes("/issue-documents?")) return {items: []};
+    if (path === "/issues/1/runs") return [{status: "running"}, {status: "failed"}, {status: "timed_out"}];
+    throw Error("Unexpected request " + path);
+  };
+  const report = await scan("acme", read as Read, {now});
+  assert.equal(report.partial, false);
+  assert.equal(report.cases[0].findings[0].reason, "stuck");
+  assert.ok(paths.includes("/issues/1/runs"));
+  const denied = await scan("acme", (async (path: string) => path === "/issues/1/runs" ? Promise.reject(Error("denied")) : read(path)) as Read, {now});
+  assert.equal(denied.partial, false);
+  assert.deepEqual(denied.cases, []);
+});

@@ -1,13 +1,13 @@
 import { useHostContext, useHostLocation, useHostNavigation, usePluginAction, usePluginData } from "@paperclipai/plugin-sdk/ui";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
-import { addComment, checkRecordedDefinitions, fetchIssuePage, get, getDetails, getMeta, saveDefinition, updateIssue, type Meta } from "./api.ts";
+import { addComment, checkRecordedDefinitions, fetchIssuePage, get, getDetails, getMeta, pageContexts, saveDefinition, updateIssue, type Meta } from "./api.ts";
 import { scan } from "./scan.ts";
 import { blockerCopy } from "./blocker-copy.ts";
 import type { Finding, Report } from "./blockers.ts";
 import { ROUTE } from "./manifest.ts";
 import {
-  activityBasis, assess, confirmedDefinition, suggestionSources, taskOwner,
-  type Details, type Issue, type Outcome, type Related,
+  activityBasis, assess, confirmedDefinition, stuckRuns, suggestionSources, taskOwner,
+  type Context, type Details, type Issue, type Outcome, type Related,
 } from "./outcomes.ts";
 import { createStreams, hasMore, nextPage, streamSpecs, type Stream } from "./paging.ts";
 import { de, en } from "./strings.ts";
@@ -24,7 +24,7 @@ const pageSize = 50;
 const autoPages = 5;
 const fourWeeks = 28 * 24 * 60 * 60 * 1000;
 const settled = ["verified", "cancelled"];
-const blockingSteps = ["dependency", "child", "approval", "approvalFollowUp", "running", "queued", "resolveBlocker"];
+const blockingSteps = ["dependency", "child", "approval", "approvalFollowUp", "checkRuns", "running", "queued", "resolveBlocker"];
 
 function useCopy() {
   const [language, setLanguage] = useState(document.documentElement.lang);
@@ -104,15 +104,25 @@ function Badge({ outcome, copy }: { outcome: Outcome; copy: Copy }) {
   return <span className="to-badge" data-outcome={outcome}>{copy[outcome]}</span>;
 }
 
-function Next({ next, copy }: { next: Assessment["next"]; copy: Copy }) {
-  return <>{copy[next.key]}
+function stepLabel(result: Pick<Assessment, "next" | "runs">, copy: Copy, userId?: string | null) {
+  const { next, runs } = result;
+  if (next.key === "dependency" && userId && next.related?.assigneeUserId === userId) return copy.waitingOnYou;
+  if (next.key === "checkRuns") return format(copy.checkRuns, { count: runs.count, error: runs.errorCode || copy.runFailure });
+  return copy[next.key];
+}
+
+function Next({ result, copy }: { result: Pick<Assessment, "next" | "runs">; copy: Copy }) {
+  const { userId } = useHostContext();
+  const { next } = result;
+  return <>{stepLabel(result, copy, userId)}
     {next.related && <> · <Link to={issuePath(next.related)}>{next.related.identifier || next.related.title}</Link></>}
     {next.approval && <> · <Link to={"/approvals/" + encodeURIComponent(next.approval.id)}>{copy.decision}</Link></>}
   </>;
 }
 
-function nextStepText(next: Assessment["next"], copy: Copy) {
-  return copy[next.key] + (next.related ? " (" + (next.related.identifier || next.related.title) + ")" : "");
+function nextStepText(result: Pick<Assessment, "next" | "runs">, copy: Copy) {
+  const { next } = result;
+  return stepLabel(result, copy) + (next.related ? " (" + (next.related.identifier || next.related.title) + ")" : "");
 }
 
 function AiSuggestion({ details, language, copy, onResult }: {
@@ -191,7 +201,7 @@ function TaskActions({ details, result, copy, ownerName, aiAction, onChanged }: 
   function start(next: Mode) {
     setMode(next);
     setStatus(null);
-    setText(next === "send" ? copy.stepComment + (aiAction || nextStepText(result.next, copy)) : "");
+    setText(next === "send" ? copy.stepComment + (aiAction || nextStepText(result, copy)) : "");
   }
 
   async function submit(event: FormEvent) {
@@ -289,7 +299,7 @@ function TaskDialog({ companyId, id, issue, project, ownerName, close, onChecked
         <section>
           <Badge outcome={result.outcome} copy={copy} />
           <h3>{copy.next}</h3>
-          <p><Next next={result.next} copy={copy} /></p>
+          <p><Next result={result} copy={copy} /></p>
           {result.next.owner && <p className="to-muted">{copy.owner} · {ownerName(assignment(result.next.owner))}</p>}
         </section>
         {!settled.includes(result.outcome) && <AiSuggestion details={data} language={language} copy={copy} onResult={handleSuggestion} />}
@@ -368,8 +378,12 @@ function Blockers({ companyId, revision, ownerName, projects, open, onReport }: 
       <strong>{label}</strong>
       <p>{instruction}</p>
       <Link to={issuePath(finding.source) + (finding.commentId ? "#comment-" + encodeURIComponent(finding.commentId) : "")}>
-        {labels.source} · {finding.source.identifier}{finding.reason === "handoff" ? " · " + finding.source.title : ""}
+        {labels.source} · {finding.source.identifier}{["handoff", "waiting", "stuck"].includes(finding.reason) ? " · " + finding.source.title : ""}
       </Link>
+      {finding.reason === "waiting" && <p className="to-muted">{copy.owner} · {ownerName(assignment(finding.source))} · {labels.activity} · {
+        new Date(activityBasis(finding.source)).toLocaleString(language, { dateStyle: "medium", timeStyle: "short" })}</p>}
+      {finding.reason === "stuck" && <p className="to-muted">{copy.owner} · {ownerName(assignment(finding.source))} · {
+        format(labels.failures, { count: stuckRuns(finding.source.recentRuns).count, error: stuckRuns(finding.source.recentRuns).errorCode || copy.runFailure })}</p>}
     </div>;
   };
   return <section className="to-blockers">
@@ -451,6 +465,7 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
   const [list, setList] = useState<List>({ key: "", issues: [], more: false, loading: true });
   const [target, setTarget] = useState({ count: pageSize, budget: autoPages });
   const [checked, setChecked] = useState<Record<string, Details>>({});
+  const [contexts, setContexts] = useState<Record<string, Context>>({});
   const [suggestions, setSuggestions] = useState<Record<string, AiEntry>>({});
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [bulk, setBulk] = useState<{ done: number; total: number } | null>(null);
@@ -491,6 +506,10 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
         for (const issue of page) issues.set(issue.id, issue);
         return { key, issues: [...issues.values()], more: hasMore(state.streams), loading: false };
       });
+      // Blocker assignments and run histories refine the next step once the rows are visible.
+      void pageContexts(companyId, page, controller.signal, (id, context) => {
+        setContexts((previous) => ({ ...previous, [id]: context }));
+      }).catch(() => undefined);
       // Definitions refine the outcome badges progressively after the rows are visible.
       void checkRecordedDefinitions(companyId, page, controller.signal, (details) => {
         setChecked((previous) => ({ ...previous, [details.issue.id]: details }));
@@ -552,7 +571,7 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
   const items = (current ? list.issues : []).map((listed) => {
     const detail = checked[listed.id];
     const issue = detail?.issue ?? listed;
-    return { issue, ...assess(issue, detail) };
+    return { issue, ...assess(issue, detail, contexts[listed.id] ?? detail?.context) };
   }).filter(({ outcome, next }) => {
     if (resultFilter && outcome !== resultFilter) return false;
     if (ownerId && (assignment(next.owner) || "unassigned") !== ownerId) return false;
@@ -621,6 +640,7 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
     bulkController.current?.abort();
     aiRequested.current.clear();
     setChecked({});
+    setContexts({});
     setSuggestions({});
     setRevision((value) => value + 1);
   }
@@ -666,7 +686,7 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
     {current && list.issues.length > 0 && <>
       <p className="to-muted to-caption">{copy.presentation} {format(copy.loadedCount, { count: list.issues.length })}{list.more && " · " + copy.moreAvailable}</p>
       {!items.length && !list.loading ? <p role="status">{copy.empty}</p> : <ul className="to-list">
-        {items.map(({ issue, outcome, next }) => {
+        {items.map(({ issue, outcome, next, runs }) => {
           const project = projects.get(issue.projectId ?? "");
           const suggestion = suggestions[issue.id];
           const stale = suggestion?.stale;
@@ -677,7 +697,7 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
             </div>
             <div><Badge outcome={outcome} copy={copy} /></div>
             <div>
-              <Next next={next} copy={copy} />
+              <Next result={{ next, runs }} copy={copy} />
               {next.owner && <p className="to-muted">{ownerName(assignment(next.owner))}</p>}
               {suggestion && !settled.includes(outcome) && <p className="to-ai-line" data-stale={stale || undefined}>
                 <span className="to-muted">{copy.suggested}{stale && " · " + copy.outdated}:</span> {suggestion.action}
@@ -714,7 +734,7 @@ export function IssueOutcome() {
   return <section className="to-inline">
     <style>{styles}</style>
     <h3>{copy.result}</h3>
-    {assessment && <><Badge outcome={assessment.outcome} copy={copy} /><p><Next next={assessment.next} copy={copy} /></p></>}
+    {assessment && <><Badge outcome={assessment.outcome} copy={copy} /><p><Next result={assessment} copy={copy} /></p></>}
     <Link to={ROUTE + "?task=" + encodeURIComponent(entityId)}>{copy.title}</Link>
   </section>;
 }

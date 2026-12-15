@@ -11,6 +11,8 @@ const de: Actions = {
   stale: ["Wiedervorlage fällig", "Letzten Fortschritt prüfen und den nächsten ausführbaren Schritt mit Zuständigkeit und Termin festhalten."],
   unowned: ["Zuständigkeit fehlt", "Auf der bestehenden Aufgabe festlegen, wer den nächsten Schritt übernimmt."],
   stopped: ["Keine laufende Bearbeitung", "Die blockierende Voraussetzung prüfen und die nächste mögliche Arbeit intern zuweisen."],
+  waiting: ["Wartet auf eine Person", "Diese Aufgabe liegt seit mindestens einem Werktag unverändert bei einer Person und hält andere Arbeit auf. Erledigen, abgeben oder den Bedarf klären."],
+  stuck: ["Ausführung steckt fest", "Mehrere Läufe hintereinander sind ohne Erfolg geendet. Fehler, Agentenkonfiguration und Zuweisung prüfen, bevor ein weiterer Lauf startet."],
   definition: ["Abnahmekriterien prüfen", "Die gespeicherten Kriterien passen möglicherweise nicht mehr zum Auftrag. Den aktuellen Umfang prüfen."],
 };
 const en: Actions = {
@@ -23,6 +25,8 @@ const en: Actions = {
   stale: ["Follow-up due", "Check recent progress and record the next executable step, owner and date."],
   unowned: ["No owner", "Assign the next step on the existing task."],
   stopped: ["No work in progress", "Verify the prerequisite and assign the next available internal action."],
+  waiting: ["Waiting on a person", "This task has been with a person for at least one weekday without change and holds up other work. Complete it, hand it on or clarify the need."],
+  stuck: ["Execution keeps failing", "Several consecutive runs ended without success. Check the error, the agent's configuration and the assignment before another run starts."],
   definition: ["Review acceptance criteria", "The saved criteria may no longer match the request. Verify the current scope."],
 };
 
@@ -30,7 +34,7 @@ export const blockerCopy = {
   de: {
     tasks: "Alle Aufgaben", blockers: "Blockaden", reasons: de, priority: ["Niedrig", "Mittel", "Hoch", "Kritisch"],
     title: "Was braucht Aufmerksamkeit?", hint: "Nach Priorität gruppierte Prüffälle aus offenen Aufgaben und Abschlüssen der letzten 7 Tage. Eine Prüfung ändert keine Aufgabe.",
-    checked: "Aufgaben geprüft", cases: "Prüffälle", pending: "Offene Kriterien", source: "Beleg", activity: "Letzte Aktivität",
+    failures: "{count} Läufe ohne Erfolg · {error}", checked: "Aufgaben geprüft", cases: "Prüffälle", pending: "Offene Kriterien", source: "Beleg", activity: "Letzte Aktivität",
     pendingScan: "Abhängigkeiten, Entscheidungen und Nachweise werden geprüft…", empty: "Keine passenden Prüffälle.",
     partial: "Prüfung unvollständig. Einige Quellen waren nicht verfügbar. Vor einer Entscheidung die Originalaufgabe prüfen.",
     kind: "Grund", all: "Alle Gründe", expand: "Weitere Hinweise", noData: "Prüfung fehlgeschlagen. Bitte erneut laden.",
@@ -39,7 +43,7 @@ export const blockerCopy = {
   en: {
     tasks: "All tasks", blockers: "Blockers", reasons: en, priority: ["Low", "Medium", "High", "Critical"],
     title: "What needs attention?", hint: "Review cases by priority across open tasks and completions in the last 7 days. Checking never changes tasks.",
-    checked: "Tasks checked", cases: "Cases", pending: "Pending criteria", source: "Source", activity: "Latest activity",
+    failures: "{count} runs without success · {error}", checked: "Tasks checked", cases: "Cases", pending: "Pending criteria", source: "Source", activity: "Latest activity",
     pendingScan: "Checking dependencies, decisions and evidence…", empty: "No matching cases.",
     partial: "Partial scan. Some sources were unavailable. Check the original task before deciding.",
     kind: "Reason", all: "All reasons", expand: "More findings", noData: "Could not check tasks. Refresh to try again.",
