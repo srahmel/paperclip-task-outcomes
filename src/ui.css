@@ -3,6 +3,17 @@
   overflow-wrap: anywhere;
 }
 .to-page { padding: clamp(1rem, 3vw, 2rem); }
+.to-tabs { display: flex; gap: 1.25rem; margin: .85rem 0 1.1rem; border-bottom: 1px solid var(--border); }
+.to-page .to-tabs a { text-decoration: none; padding: .65rem .15rem; color: var(--muted-foreground); }
+.to-page .to-tabs a[aria-current] { color: var(--foreground); font-weight: 600; border-bottom: 2px solid currentColor; }
+.to-blockers h2 { font-size: 1.05rem; font-weight: 600; }
+.to-blockers .to-filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
+.to-case { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1.2rem; padding: 1rem .25rem; border-bottom: 1px solid var(--border); font-size: .92rem; }
+.to-case .to-badge[data-priority="2"] { background: color-mix(in srgb, darkorange 14%, var(--background)); }
+.to-case .to-badge[data-priority="3"] { background: color-mix(in srgb, var(--destructive) 15%, var(--background)); }
+.to-case summary { cursor: pointer; font-weight: 500; padding: .65rem 0; }
+.to-finding a { font-size: .85rem; }
+.to-finding + .to-finding { margin-top: .75rem; border-top: 1px solid var(--border); padding-top: .75rem; }
 .to-page h1, .to-modal h2, .to-modal h3, .to-inline h3 {
   font-weight: 600;
   line-height: 1.3;
@@ -127,6 +138,9 @@
   .to-filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); }
 }
 @media (max-width: 38rem) {
+  .to-case { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+  .to-heading { flex-wrap: wrap; }
+  .to-page .to-tabs a { min-height: 2.75rem; }
   .to-row { grid-template-columns: minmax(0, 1fr); gap: .35rem; }
   .to-filters label:first-child { grid-column: 1 / -1; }
   .to-page button, .to-modal button, .to-modal > footer a { min-height: 2.75rem; }

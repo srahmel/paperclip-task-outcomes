@@ -15,7 +15,7 @@ async function request<T>(path: string, signal: AbortSignal | undefined, init: R
   return response.json() as Promise<T>;
 }
 
-const get = <T>(path: string, signal?: AbortSignal) => request<T>(path, signal);
+export const get = <T>(path: string, signal?: AbortSignal) => request<T>(path, signal);
 const send = <T>(method: string, path: string, body: unknown) => request<T>(path, undefined, {
   method, headers: { "content-type": "application/json" }, body: JSON.stringify(body),
 });

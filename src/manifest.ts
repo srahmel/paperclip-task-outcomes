@@ -9,7 +9,7 @@ const manifest: PaperclipPluginManifestV1 = {
   apiVersion: 1,
   version: pkg.version,
   displayName: "Task Outcomes",
-  description: "See what was delivered, which evidence is missing, and what can happen next.",
+  description: "Check deliveries and review prioritized blockers, pending evidence and next actions.",
   author: "srahmel",
   categories: ["ui"],
   capabilities: ["ui.page.register", "ui.sidebar.register", "ui.detailTab.register", "ui.action.register", "plugin.state.read", "plugin.state.write"],

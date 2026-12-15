@@ -1,6 +1,9 @@
 import { useHostContext, useHostLocation, useHostNavigation, usePluginAction, usePluginData } from "@paperclipai/plugin-sdk/ui";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
-import { addComment, checkRecordedDefinitions, fetchIssuePage, getDetails, getMeta, saveDefinition, updateIssue, type Meta } from "./api.ts";
+import { addComment, checkRecordedDefinitions, fetchIssuePage, get, getDetails, getMeta, saveDefinition, updateIssue, type Meta } from "./api.ts";
+import { scan } from "./scan.ts";
+import { blockerCopy } from "./blocker-copy.ts";
+import type { Finding, Report } from "./blockers.ts";
 import { ROUTE } from "./manifest.ts";
 import {
   activityBasis, assess, confirmedDefinition, suggestionSources, taskOwner,
@@ -32,7 +35,7 @@ function useCopy() {
     return () => observer.disconnect();
   }, []);
   const german = language.toLowerCase().startsWith("de");
-  return { copy: german ? de : en, language: german ? "de" : "en" };
+  return { copy: german ? de : en, language: german ? "de" : "en" } as const;
 }
 
 function format(template: string, values: Record<string, string | number>) {
@@ -241,10 +244,10 @@ function TaskActions({ details, result, copy, ownerName, aiAction, onChanged }: 
   </section>;
 }
 
-function TaskDialog({ companyId, id, issue, project, ownerName, close, onChecked, onSuggestion }: {
+function TaskDialog({ companyId, id, issue, project, ownerName, close, onChecked, onSuggestion, onMutation }: {
   companyId: string; id: string; issue: Issue | undefined; project: string; close: () => void;
   ownerName: (id: string) => string; onChecked: (details: Details) => void;
-  onSuggestion: (issueId: string, entry: AiEntry) => void;
+  onSuggestion: (issueId: string, entry: AiEntry) => void; onMutation?: () => void;
 }) {
   const { copy, language } = useCopy();
   const ref = useRef<HTMLDialogElement>(null);
@@ -291,7 +294,7 @@ function TaskDialog({ companyId, id, issue, project, ownerName, close, onChecked
         </section>
         {!settled.includes(result.outcome) && <AiSuggestion details={data} language={language} copy={copy} onResult={handleSuggestion} />}
         <TaskActions details={data} result={result} copy={copy} ownerName={ownerName} aiAction={aiAction}
-          onChanged={() => setRevision((value) => value + 1)} />
+          onChanged={() => { setRevision((value) => value + 1); onMutation?.(); }} />
         <section>
           <h3>{copy.request}</h3>
           <p className="to-request">{data.issue.description || copy.noDescription}</p>
@@ -318,6 +321,103 @@ function TaskDialog({ companyId, id, issue, project, ownerName, close, onChecked
   </dialog>;
 }
 
+function Blockers({ companyId, revision, ownerName, projects, open, onReport }: {
+  companyId: string; revision: number; ownerName: (id: string) => string; projects: Map<string, string>;
+  open: (event: MouseEvent<HTMLAnchorElement>, id: string) => void; onReport: (value: Report | null) => void;
+}) {
+  const { copy, language } = useCopy();
+  const labels = blockerCopy[language];
+  const navigation = useHostNavigation();
+  const location = useHostLocation();
+  const params = new URLSearchParams(location.search);
+  const search = params.get("bq") || "";
+  const project = params.get("project") || "";
+  const reason = params.get("reason") || "";
+  const url = (key: string, value: string) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    return ROUTE + "?" + next;
+  };
+  const filter = (key: string, value: string) => navigation.navigate(url(key, value), { replace: true });
+  const [state, setState] = useState<Load<Report>>({});
+  const [progress, setProgress] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90_000)]);
+    setState({});
+    setProgress("");
+    onReport(null);
+    scan(companyId, path => get(path, signal), { signal, onProgress: (done, total) => {
+      if (!signal.aborted) setProgress(done + "/" + total);
+    } }).then(data => {
+      if (!controller.signal.aborted) { setState({ data }); onReport(data); }
+    }, () => { if (!controller.signal.aborted) setState({ error: true }); });
+    return () => controller.abort();
+  }, [companyId, revision, onReport]);
+  const report = state.data;
+  const cases = report?.cases.filter(item => {
+    const sources = [item.root, ...item.findings.map(f => f.source)];
+    return (!project || sources.some(i => i.projectId === project)) &&
+      (!reason || item.findings.some(f => f.reason === reason)) &&
+      (!search.trim() || sources.some(i => (i.identifier + " " + i.title).toLowerCase().includes(search.trim().toLowerCase())));
+  }) ?? [];
+  const action = (finding: Finding) => {
+    const [label, instruction] = labels.reasons[finding.reason];
+    return <div key={finding.reason} className="to-finding">
+      <strong>{label}</strong>
+      <p>{instruction}</p>
+      <Link to={issuePath(finding.source) + (finding.commentId ? "#comment-" + encodeURIComponent(finding.commentId) : "")}>
+        {labels.source} · {finding.source.identifier}{finding.reason === "handoff" ? " · " + finding.source.title : ""}
+      </Link>
+    </div>;
+  };
+  return <section className="to-blockers">
+    <h2>{labels.title}</h2><p className="to-muted">{labels.hint}</p>
+    <div className="to-filters">
+      <label>{copy.search}<input name="blocker-search" type="search" autoComplete="off" placeholder={copy.searchHint}
+        value={search} onChange={event => filter("bq", event.target.value)} /></label>
+      <label>{copy.project}<select value={project} onChange={event => filter("project", event.target.value)}>
+        <option value="">{copy.allProjects}</option>
+        {[...projects].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select></label>
+      <label>{labels.kind}<select value={reason} onChange={event => filter("reason", event.target.value)}>
+        <option value="">{labels.all}</option>
+        {Object.entries(labels.reasons).map(([key, value]) => <option key={key} value={key}>{value[0]}</option>)}
+      </select></label>
+    </div>
+    {state.error && <p role="alert">{labels.noData}</p>}
+    {!report && !state.error && <p role="status">{labels.pendingScan} <span aria-hidden="true">{progress}</span></p>}
+    {report && <>
+      {report.partial && <p role="alert">{labels.partial}</p>}
+      <p role="status" className="to-muted">{labels.checked} · {report.checked} &nbsp; {labels.cases} · {cases.length}</p>
+      <ol className="to-list">
+        {cases.map(item => {
+          const i = item.root;
+          const matches = item.findings.slice().sort((a,b) => Number(b.reason === reason) - Number(a.reason === reason));
+          return <li key={i.id} className="to-case">
+            <div className="to-row-task">
+              <span className="to-badge" data-priority={item.priority}>{labels.priority[item.priority]}</span>
+              <p className="to-muted">{i.identifier} · {projects.get(i.projectId ?? "") ?? copy.noProject}</p>
+              <a href={navigation.resolveHref(url("task", i.id))} onClick={event => open(event, i.id)}>{i.title}</a>
+              <p className="to-muted">{copy.owner} · {ownerName(assignment(i))}</p>
+              <p className="to-muted">{labels.activity} · {new Date(item.since).toLocaleString(language, {dateStyle:"medium", timeStyle:"short"})}</p>
+              {item.pending > 0 && <p>{labels.pending} · {item.pending}</p>}
+            </div>
+            <div>{action(matches[0])}
+              {matches.length > 1 && <details><summary>{labels.expand} ({matches.length - 1})</summary>
+                {matches.slice(1).map(action)}
+              </details>}
+            </div>
+          </li>;
+        })}
+      </ol>
+      {!cases.length && !report.partial && <p>{labels.empty}</p>}
+      <p className="to-muted">{labels.scopeHint}</p>
+    </>}
+  </section>;
+}
+
 export function OutcomesPage() {
   const { companyId } = useHostContext();
   return companyId ? <CompanyOutcomes key={companyId} companyId={companyId} /> : <NoCompany />;
@@ -342,6 +442,9 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
   const ownerId = query.get("owner") || "";
   const period = query.get("period") || "recent";
   const activeId = query.get("task") || "";
+  const isReview = query.get("view") === "blockers";
+  const labels = blockerCopy[language];
+  const [report, setReport] = useState<Report | null>(null);
   const [revision, setRevision] = useState(0);
   const [searchTerm, setSearchTerm] = useState(term);
   const [meta, setMeta] = useState<Load<Meta>>({});
@@ -399,8 +502,9 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
     }
   }, [companyId]);
 
-  const queryKey = JSON.stringify([projectId, searchTerm, resultFilter, period, revision]);
+  const queryKey = JSON.stringify([projectId, searchTerm, resultFilter, period, revision, isReview]);
   useEffect(() => {
+    if (isReview) { pager.current = null; return; }
     const controller = new AbortController();
     const specs = streamSpecs({ projectId, q: searchTerm, outcome: resultFilter, period }, new Date(Date.now() - fourWeeks));
     pager.current = { key: queryKey, streams: createStreams(specs), controller, loading: false };
@@ -454,7 +558,8 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
     if (ownerId && (assignment(next.owner) || "unassigned") !== ownerId) return false;
     return true;
   }).sort((a, b) => Date.parse(activityBasis(b.issue)) - Date.parse(activityBasis(a.issue)));
-  const selectedIssue = list.issues.find(({ id, identifier }) => activeId === id || activeId === identifier);
+  const selectedIssue = (isReview ? report?.cases.map(item => item.root) ?? [] : list.issues)
+    .find(({ id, identifier }) => activeId === id || activeId === identifier);
 
   // Keep loading server pages while client-side filters leave fewer rows than requested.
   useEffect(() => {
@@ -525,12 +630,18 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
     <header className="to-heading">
       <div><h1 ref={heading} tabIndex={-1}>{copy.title}</h1><p className="to-muted">{copy.subtitle}</p></div>
       <div className="to-buttons">
-        {ai.enabled && (bulk
+        {ai.enabled && !isReview && (bulk
           ? <button type="button" onClick={() => bulkController.current?.abort()}>{copy.stop}</button>
           : <button type="button" disabled={!items.length} onClick={() => void refreshAll()}>{copy.refreshAllAi}</button>)}
         <button type="button" onClick={reload}>{copy.refresh}</button>
       </div>
     </header>
+    <nav className="to-tabs" aria-label={copy.title}>
+      <a {...navigation.linkProps(to("view", ""))} aria-current={!isReview ? "page" : undefined}>{labels.tasks}</a>
+      <a {...navigation.linkProps(to("view", "blockers"))} aria-current={isReview ? "page" : undefined}>{labels.blockers}</a>
+    </nav>
+    {isReview ? <Blockers companyId={companyId} revision={revision} projects={projects}
+      ownerName={ownerName} open={open} onReport={setReport} /> : <>
     <div className="to-filters">
       <label>{copy.search}<input name="search" type="search" autoComplete="off" placeholder={copy.searchHint} value={term} onChange={(event) => filter("q", event.target.value)} /></label>
       <label>{copy.project}<select name="project" value={projectId} onChange={(event) => filter("project", event.target.value)}>
@@ -587,9 +698,10 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
       {list.more && !list.loading && <button className="to-more" type="button"
         onClick={() => setTarget({ count: items.length + pageSize, budget: autoPages })}>{copy.showMore}</button>}
     </>}
+    </>}
     {activeId && <TaskDialog key={activeId} companyId={companyId} id={activeId} issue={selectedIssue}
       project={projects.get(selectedIssue?.projectId ?? "") ?? ""} ownerName={ownerName} close={close}
-      onChecked={onChecked} onSuggestion={onSuggestion} />}
+      onChecked={onChecked} onSuggestion={onSuggestion} onMutation={isReview ? reload : undefined} />}
   </main>;
 }
 

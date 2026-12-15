@@ -1,13 +1,13 @@
 {
   "name": "@srahmel/paperclip-task-outcomes",
-  "version": "0.1.3",
+  "version": "0.2.1",
   "description": "Review what was delivered and what should happen next in Paperclip",
   "type": "module",
   "packageManager": "pnpm@9.15.4",
   "engines": { "node": ">=24.11.0" },
   "repository": "github:srahmel/paperclip-task-outcomes",
   "license": "MIT",
-  "files": ["dist/manifest.js", "dist/worker.js", "dist/ui/index.js", "README.md", "LICENSE"],
+  "files": ["dist/manifest.js", "dist/worker.js", "dist/ui/index.js", "dist/blockers.mjs", "README.md", "LICENSE"],
   "paperclipPlugin": {
     "manifest": "./dist/manifest.js",
     "worker": "./dist/worker.js",

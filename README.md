@@ -8,6 +8,22 @@ Use Paperclip v2026.1202.0 and Node.js 24.11 or later. Run `pnpm install --froze
 
 The plugin reads Paperclip through the signed-in viewer's existing access. It links to the original tasks, dependencies, comments and approvals. The host's Inbox handles decisions.
 
+## Blockers
+
+Open **Task Outcomes → Blockers** to review work that may need intervention. Select a reason or project, or search for a task number. Expand the findings for source links and open the task title for the existing decision dialog. Refresh reruns the checks. The review works without Ollama.
+
+The scanner groups visible open parents, children and dependencies, including a dependency marked as covered whose last step is a user assignment. It ranks groups by task priority, then by the strongest finding and age. It checks active assignments, reviews, blocked work and completed tasks with a recorded Definition of Done updated on a task in the last seven days. It excludes private tasks and projects, hidden tasks, chats, uncommitted backlog and routine executions.
+
+- A scheduled follow-up takes precedence over the default two-weekday inactivity check. A current run, queue entry or outstanding decision suppresses duplicate follow-up on that branch.
+- The scanner checks owner-recorded criteria for failed or missing results, including closed tasks with pending checks. English and German wording about deferred work, access errors and optional requests in the latest five comments provides review hints. Matching deployment or revision references can point to existing evidence.
+- A finding requests verification. It cannot establish that an account has access, certify a delivery, grant an approval or act on a task. Always follow the source links. Incomplete reads are marked as partial.
+
+### Coordinator routine
+
+An existing Paperclip routine can run `node /absolute/path/to/dist/blockers.mjs` with its assigned `PAPERCLIP_API_URL`, `PAPERCLIP_COMPANY_ID` and `PAPERCLIP_API_KEY`. Use the host's runtime environment. Never supply credentials on the command line. The command accepts HTTPS and loopback HTTP. Use `--de` for German and repeat `--exclude=text` to skip matches in issue identifiers, project IDs, titles and available descriptions. Exclusions only narrow the review and never replace host permissions.
+
+The command returns up to three prioritized cases as JSON with task references and suggested checks. It omits free-form task text. Exit codes are 0 for success, 2 for incomplete data and 1 for failure. A partial result needs manual verification against the normal queue. The coordinator can reconcile these checks on existing work without a second schedule. The scanner uses GET requests only and creates no messages, tasks or approvals.
+
 ## Definition of Done
 
 A workflow status of **Done** starts as **Completion unverified**. For structured acceptance, the responsible user or, when there is no responsible user, the original human requester creates a task document with the key `definition-of-done`. They confirm each criterion and record the evidence they checked. The document may contain plain JSON or a fenced JSON block.

@@ -1,0 +1,20 @@
+import type { Report, Work } from "./blockers.ts";
+import { blockerCopy } from "./blocker-copy.ts";
+
+// Only stable references and fixed action text enter a coordinator's context.
+// Issue text, model output and other untrusted content remain in Paperclip.
+export function briefing(report: Report, language: "de" | "en", limit = 3) {
+  const copy = blockerCopy[language];
+  const ref = (i: Work) => /^[A-Z][A-Z0-9]{0,20}-\d+$/.test(i.identifier) ? i.identifier : i.id;
+  return {
+    checked: report.checked, partial: report.partial, skipped: report.skipped,
+    totalCases: report.cases.length, reviewOnly: true,
+    cases: report.cases.slice(0, limit).map(item => ({
+      task: ref(item.root), priority: copy.priority[item.priority], pendingCriteria: item.pending,
+      checks: item.findings.map(f => ({
+        task: ref(f.source), reason: copy.reasons[f.reason][0], next: copy.reasons[f.reason][1],
+        ...(f.commentId && /^[a-f0-9-]{36}$/i.test(f.commentId) ? {commentId: f.commentId} : {}),
+      })),
+    })),
+  };
+}

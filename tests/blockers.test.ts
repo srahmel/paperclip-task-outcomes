@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { review, visible, overdue, type RecordSet, type Work } from "../src/blockers.ts";
+import { scan, type Read } from "../src/scan.ts";
+import { briefing } from "../src/briefing.ts";
+
+const now = Date.parse("2026-02-10T12:00Z");
+const old = "2026-02-05T10:00Z";
+const fresh = "2026-02-10T11:00Z";
+function row(id: string, fields: Partial<Work> = {}): RecordSet {
+  return {
+    issue: { id, companyId: "acme", identifier: "T-" + id, title: "Check the release", description: "Ship analytics",
+      visibility: "open", scope: "board", status: "blocked", updatedAt: fresh, createdAt: old,
+      assigneeAgentId: "coordinator", responsibleUserId: "owner", parentId: null, projectId: "project", ...fields },
+    decisions: [], approvals: [], comments: [], document: null,
+  };
+}
+function criteria(r: RecordSet, result: "failed" | "pending" | "passed" = "pending", evidence = "test receipt") {
+  r.document = { key: "definition-of-done", issueId: r.issue.id, updatedAt: fresh,
+    updatedByUserId: "owner", updatedByAgentId: null, body: JSON.stringify({
+      version: 1, title: r.issue.title, scope: r.issue.description, criteria: [{title: "Live delivery", result, evidence}],
+    }) };
+}
+function chain() {
+  const parent = row("1", {blockerAttention: {state: "covered", directBlockerIssueId: "2", terminalBlockerIssueId: "3"}});
+  const plan = row("2", {scope: "agent", parentId: "1", description: "Release with analytics disabled",
+    blockerAttention: {state: "covered", terminalBlockerIssueId: "3"}});
+  const lookup = row("3", {scope: "agent", parentId: "1", assigneeUserId: "user", assigneeAgentId: null, status: "todo",
+    title: "Production deployment ID", description: "dpl_0123456789ab", priority: "high"});
+  return {parent, plan, lookup};
+}
+const reasons = (...rows: RecordSet[]) => review(rows, now).flatMap(c => c.findings.map(f => f.reason));
+
+test("a covered chain yields one stable case, source references and an internal review brief", () => {
+  const {parent, plan, lookup} = chain();
+  criteria(parent, "pending", "dpl_0123456789ab");
+  plan.comments.push({id:"comment", createdAt: fresh, body:"Bitte gh auth login prüfen, der dritte Punkt ist kein Blocker."});
+  plan.decisions = [{status:"accepted", resolvedAt:fresh}];
+  const cases = review([plan,lookup,parent], now);
+  assert.deepEqual(cases, review([lookup,parent,plan], now));
+  assert.equal(cases.length, 1);
+  assert.equal(cases[0].root.id, "1");
+  assert.equal(cases[0].priority, 2);
+  assert.equal(cases[0].pending, 1);
+  assert.deepEqual(cases[0].findings.map(f => f.reason), ["scope","answered","evidence","access","handoff"]);
+  const text = JSON.stringify(briefing({cases, checked:3, skipped:0, partial:false}, "de"));
+  assert.match(text, /Zugriff prüfen/);
+  assert.match(text, /T-3/);
+  assert.doesNotMatch(text, /gh auth|dpl_|Ship analytics|Production deployment ID/);
+});
+
+test("protected decisions, live execution, queues and future checks suppress handoff prompts", () => {
+  for (const kind of ["approval","decision","running","queued","monitor"]) {
+    const {parent,plan,lookup} = chain();
+    if (kind === "approval") lookup.approvals.push({id:"a", status:"pending"});
+    else if (kind === "decision") lookup.decisions.push({status:"pending", effectiveResolverPolicy:"human_only"});
+    else if (kind === "monitor") lookup.issue.monitorNextCheckAt = new Date(now + 1000).toISOString();
+    else lookup.issue.activeRun = {id:"r", status:kind};
+    assert.deepEqual(reasons(parent,plan,lookup), [], kind);
+  }
+});
+test("an active sibling does not suppress a separate overdue branch", () => {
+  const {parent,plan,lookup} = chain();
+  const running = row("4", {parentId: "1", executionRunId:"live", scope:"agent"});
+  assert.deepEqual(reasons(parent,plan,lookup,running), ["handoff"]);
+});
+test("self-references and cycles do not hang, merge unrelated titles or hide an uncovered stop", () => {
+  const a = row("1", {blockerAttention:{state:"needs_attention",terminalBlockerIssueId:"1"}});
+  const b = row("2");
+  assert.equal(review([a,b],now).length, 2);
+  a.issue.parentId = b.issue.id;
+  b.issue.parentId = a.issue.id;
+  assert.equal(review([b,a],now).length, 1);
+});
+test("old approvals and cancelled, dismissed or superseded questions do not count as a fresh answer", () => {
+  const r=row("7");
+  r.decisions = [{status:"answered", resolvedAt:old}, {status:"cancelled", resolvedAt:fresh}];
+  assert.deepEqual(reasons(r), ["stopped"]);
+  r.decisions = [{status:"accepted",resolvedAt:fresh,dismissedAt:fresh}];
+  assert.deepEqual(reasons(r), ["stopped"]);
+  r.decisions = [{status:"approved",resolvedAt:old}];
+  assert.deepEqual(reasons(r), ["stopped"]);
+  r.comments = [{id:"x",body:"authentication failed",createdAt:fresh,deletedAt:fresh}];
+  assert.deepEqual(reasons(r), ["stopped"]);
+});
+test("only owner evidence for the current request validates a closed delivery", () => {
+  const r = row("1",{status:"done"});
+  criteria(r); assert.deepEqual(reasons(r), ["scope"]);
+  criteria(r,"failed"); assert.deepEqual(reasons(r), ["failed"]);
+  criteria(r,"passed"); assert.deepEqual(reasons(r), []);
+  r.issue.description = "changed";
+  assert.deepEqual(reasons(r), ["definition"]);
+  r.document!.updatedByAgentId = "agent";
+  assert.deepEqual(reasons(r), ["definition"]);
+});
+test("weekday grace period, due monitor and date override", () => {
+  const fri = row("1",{updatedAt:"2026-02-06T12:00Z",status:"in_progress"});
+  assert.equal(overdue(fri.issue, now-1),false);
+  assert.deepEqual(reasons(fri),["stale"]);
+  fri.issue.monitorNextCheckAt = new Date(now+100).toISOString();
+  assert.deepEqual(reasons(fri),[]);
+  fri.issue.monitorNextCheckAt = fresh;
+  assert.deepEqual(reasons(fri),["stale"]);
+});
+test("company access, private roots and projects, chats, hidden and routine records stay out", () => {
+  const allowed = new Set(["project"]);
+  for (const fields of [{visibility:"private"},{scope:"chat"},{privacyRootIssueId:"x"},{hiddenAt:fresh},
+    {companyId:"foreign"},{projectId:"private"},{originKind:"routine_execution"}]) {
+    assert.equal(visible(row("1",fields).issue,"acme",allowed),false);
+  }
+  assert.equal(visible(row("1",{privacyParentIssueId:"p",scope:"agent"}).issue,"acme",allowed),true);
+});
+test("partial reads cannot turn a missing decision into actionable work, and excluded tasks are never expanded", async () => {
+  const {parent, plan, lookup} = chain();
+  const rows = [parent,plan,lookup,row("7",{visibility:"private"}),row("8")];
+  const paths: string[] = [];
+  const read = async (path:string) => {
+    paths.push(path);
+    if (path.endsWith("/projects")) return [{id:"project",visibility:"open"}];
+    if (path.includes("/issues?")) return path.includes("status=done") ? [] : rows.map(r=>r.issue);
+    if (path.includes("/issue-documents?")) return {items:[]};
+    if (path === "/issues/3/approvals") throw Error("denied");
+    return rows.find(r => "/issues/"+r.issue.id===path)?.issue ?? [];
+  };
+  const report=await scan("acme",read as Read,{now,exclude:i=>i.id==="8"});
+  assert.equal(report.partial,true);
+  assert.equal(report.skipped,1);
+  assert.equal(report.cases.length,0);
+  assert.ok(!paths.some(path=>/\/issues\/[78]/.test(path)));
+});
+test("the queue prioritizes critical cases, preserves the limit and reports incomplete checks", () => {
+  const items = [row("1"),row("2",{priority:"critical"}),row("3"),row("4")];
+  const brief = briefing({cases:review(items,now),partial:true,checked:4,skipped:1},"en");
+  assert.equal(brief.totalCases,4);
+  assert.equal(brief.cases.length,3);
+  assert.equal(brief.cases[0].task,"T-2");
+  assert.ok(brief.partial && brief.reviewOnly);
+});
+
+test("recent activity from the list survives full detail reads and prevents false overdue findings", async () => {
+  const task = row("1",{updatedAt:old,status:"in_progress"});
+  criteria(task);
+  const read = async (path:string) => {
+    if (path.endsWith("/projects")) return [{id:"project",visibility:"open"}];
+    if (path.includes("/issues?")) {
+      if (path.includes("status=done")) { assert.match(path,/view=index/); return []; }
+      return [{...task.issue,lastActivityAt:fresh}];
+    }
+    if (path.includes("/issue-documents?")) return {items:[{issueId:"1",document:task.document}]};
+    if (path === "/issues/1") return {...task.issue};
+    return [];
+  };
+  const result = await scan("acme",read as Read,{now});
+  assert.equal(result.checked,1);
+  assert.deepEqual(result.cases,[]);
+  criteria(task,"failed");
+  assert.equal((await scan("acme",read as Read,{now})).cases[0].since,fresh);
+});
+
+test("an index entry without an owner still finds an owner-confirmed definition on the detailed task", async () => {
+  const task = row("1",{status:"done"});
+  criteria(task);
+  const read = async (path:string) => {
+    if (path.endsWith("/projects")) return [{id:"project",visibility:"open"}];
+    if (path.includes("/issues?")) return path.includes("status=done") ? [{...task.issue,responsibleUserId:undefined}] : [];
+    if (path.includes("/issue-documents?")) return {items:[{issueId:"1",document:task.document}]};
+    if (path === "/issues/1") return {...task.issue};
+    throw Error("Unexpected request");
+  };
+  const result = await scan("acme",read as Read,{now});
+  assert.equal(result.checked,1);
+  assert.equal(result.cases[0].findings[0].reason,"scope");
+});
