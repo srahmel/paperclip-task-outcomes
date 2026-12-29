@@ -4,7 +4,7 @@ export type Work = Issue & {
   visibility: string; scope: string; priority?: string; originKind?: string;
   hiddenAt?: string | null; privacyRootIssueId?: string | null; privacyParentIssueId?: string | null;
   executionRunId?: string | null; monitorNextCheckAt?: string | null;
-  descriptionTruncated?: boolean; completedAt?: string | null;
+  descriptionTruncated?: boolean; completedAt?: string | null; projectWorkspaceId?: string | null;
   /** The latest runs, newest first. Read only for agent-assigned open work. */
   recentRuns?: (RunRecord & { finishedAt?: string | null; scheduledRetryAt?: string | null })[];
   activeRecoveryAction?: { status: string; kind: string; cause?: string; ownerType?: string } | null;
@@ -22,7 +22,7 @@ export type RecordSet = {
   decisions: Decision[]; document: IssueDocument | null;
 };
 export type Reason = "handoff" | "access" | "answered" | "evidence" | "scope" | "failed" | "stale" | "unowned" | "stopped" | "definition" |
-  "waiting" | "stuck" | "internal" | "review" | "unfinished";
+  "waiting" | "stuck" | "internal" | "review" | "unfinished" | "workspace" | "unchanged";
 export type Finding = { reason: Reason; source: Work; commentId?: string };
 export type ReviewCase = { root: Work; findings: Finding[]; priority: number; pending: number; since: string };
 export type Completion = {
@@ -41,6 +41,7 @@ const active = (i: Work) => Boolean(i.executionRunId || (i.activeRun && ["queued
   i.recentRuns?.some(r => ["queued", "running"].includes(r.status)));
 const scheduled = (i: Work, now: number) => Date.parse(i.monitorNextCheckAt ?? "") > now;
 const strength: Record<Reason, number> = {
+  workspace: 99, unchanged: 98,
   failed: 100, review: 99, unfinished: 98, stuck: 97, internal: 96, waiting: 95, scope: 90, answered: 85, evidence: 80, access: 75, handoff: 70,
   definition: 60, unowned: 55, stopped: 50, stale: 45,
 };
@@ -94,6 +95,21 @@ const optional = /(?:kein (?:blocker|hindernis)|nicht blockierend|not (?:a )?blo
 const ids = (s: string) => s.match(/\b(?:dpl_[a-zA-Z0-9]{10,}|[0-9a-f]{12,40})\b/g) ?? [];
 const latestNotes = (r: RecordSet) => r.comments.filter(c => !c.deletedAt)
   .sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 5);
+
+function stalledAssignment(r: RecordSet): "workspace" | "unchanged" | null {
+  const i = r.issue;
+  if (!i.assigneeAgentId || i.assigneeUserId || !["in_progress","blocked"].includes(i.status)) return null;
+  const [last, previous] = latestNotes(r);
+  if (!last || last.authorAgentId !== i.assigneeAgentId) return null;
+  const text = last.body.trim().slice(0,4000);
+  if ((i.projectId === null || i.projectWorkspaceId === null) &&
+      /(?:does not match the assigned project workspace|keinem Projekt zugeordnet|kein(?:en)? Projekt-Workspace|no project (?:workspace|assigned))/i.test(text)) return "workspace";
+  if (waiting(r) || !previous || !last.createdByRunId || !previous.createdByRunId ||
+      last.createdByRunId === previous.createdByRunId || previous.authorAgentId !== i.assigneeAgentId ||
+      last.body.trim() !== previous.body.trim() || !/nichts neues|keine neue information|ohne aktion|no (?:change|action|new information)/i.test(text)) return null;
+  return [last, previous].every(note => i.recentRuns?.some(run =>
+    run.runId === note.createdByRunId && run.status === "succeeded")) ? "unchanged" : null;
+}
 
 function unfinishedRun(r: RecordSet, now: number) {
   const run = r.issue.recentRuns?.[0];
@@ -160,6 +176,8 @@ function inspect(group: RecordSet[], root: Work, now: number): ReviewCase | null
     // Repeated failures surface even while a retry runs, because the retry usually repeats them.
     if (i.status !== "done" && stuckRuns(i.recentRuns).stuck) add("stuck", i);
     if (i.status === "done" || active(i) || scheduled(i, now)) continue;
+    const assignment = stalledAssignment(r);
+    if (assignment) add(assignment, i, latestNotes(r)[0].id);
     const unfinished = unfinishedRun(r, now);
     if (unfinished) add("unfinished", i, unfinished);
     if (waiting(r)) {

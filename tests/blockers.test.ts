@@ -31,6 +31,34 @@ function chain() {
 }
 const reasons = (...rows: RecordSet[]) => review(rows, now).flatMap(c => c.findings.map(f => f.reason));
 
+test("a workspace mismatch is actionable even when an unrelated decision remains open", () => {
+  const task = row("12", {status:"in_progress", projectId:null});
+  task.comments = [{id:"n",createdAt:fresh,authorAgentId:"coordinator",body:"Die Aufgabe ist keinem Projekt zugeordnet."}];
+  task.decisions = [{status:"pending",effectiveResolverPolicy:"human_only"}];
+  assert.deepEqual(reasons(task), ["workspace"]);
+  assert.equal(task.decisions[0].status, "pending");
+  task.issue.projectId = "project";
+  task.issue.projectWorkspaceId = "source";
+  assert.deepEqual(reasons(task), []);
+  task.issue.projectWorkspaceId = null;
+  task.issue.recentRuns = [{status:"queued"}];
+  assert.deepEqual(reasons(task), []);
+});
+
+test("identical idle reports need two distinct successful runs of the current owner", () => {
+  const task = row("13", {status:"in_progress", recentRuns:[{runId:"a", status:"succeeded"},{runId:"b", status:"succeeded"}]});
+  task.comments = ["a","b"].map(id=>({id,createdAt:id==="a"?fresh:old,authorAgentId:"coordinator",createdByRunId:id,body:"Nichts Neues. Zugriff fehlt."}));
+  assert.deepEqual(reasons(task), ["unchanged"]);
+  task.comments[1].createdByRunId = "a";
+  assert.deepEqual(reasons(task), []);
+  task.comments[1].createdByRunId = "b";
+  task.comments[1].body = "Progress";
+  assert.deepEqual(reasons(task), []);
+  task.comments[1].body = task.comments[0].body;
+  task.decisions = [{status:"pending",effectiveResolverPolicy:"human_only"}];
+  assert.deepEqual(reasons(task), []);
+});
+
 test("idle internal questions surface once without prompting a protected or active wait", () => {
   const task = row("1", {status:"in_review", updatedAt:old});
   const question = {kind:"ask_user_questions", status:"pending", addresseeAgentId:"ops", createdAt:old};

@@ -2,6 +2,8 @@ import type { Reason } from "./blockers.ts";
 
 type Actions = Record<Reason, [string, string]>;
 const de: Actions = {
+  workspace: ["Projektzuordnung prüfen", "Projekt und vorhandenes Repository abgleichen. Bei gebundenem Aufgabenordner die gemeinsame Quelle für den nächsten Lauf auswählen. Vor der Ausführung den tatsächlichen Pfad prüfen. Freigaben bleiben bestehen."],
+  unchanged: ["Zwei Läufe ohne Fortschritt", "Der Bearbeiter meldet erneut denselben Stillstand. Die fehlende Voraussetzung klären und eine konkrete Wiedervorlage oder Frage hinterlegen. Keinen weiteren identischen Lauf starten."],
   unfinished: ["Rückmeldung fehlt", "Der Lauf endete mit einer angekündigten Rückmeldung. Ergebnis und Folgeprüfung kontrollieren. Freigaben erhalten und keine Aktion blind wiederholen."],
   internal: ["Interne Frage überfällig", "Zustellung und letzten Lauf des Empfängers prüfen. Fehlende Voraussetzung klären und erst nach Bestätigung auf der vorhandenen Karte antworten."],
   review: ["Prüfung steckt fest", "Urteil, Prüfrunden und Rückgabe an den Bearbeiter prüfen. Bei unverändertem Stand den Rückweg klären und die Prüfsperre erhalten."],
@@ -19,6 +21,8 @@ const de: Actions = {
   definition: ["Abnahmekriterien prüfen", "Die gespeicherten Kriterien passen möglicherweise nicht mehr zum Auftrag. Den aktuellen Umfang prüfen."],
 };
 const en: Actions = {
+  workspace: ["Check project assignment", "Match the project to the existing repository. If a task directory is bound, select the shared source for the next run. Verify its actual path before execution and preserve approvals."],
+  unchanged: ["Two runs without progress", "The owner repeated the same idle report. Resolve the prerequisite or record a specific follow-up or question. Avoid another unchanged run."],
   unfinished: ["Follow-up missing", "The run ended with a promise to report back. Verify the result and continuation. Preserve approvals and avoid replaying the action."],
   internal: ["Internal question overdue", "Check delivery and the recipient’s latest run. Verify the prerequisite before answering the existing question."],
   review: ["Review stalled", "Check the verdict, round limit and return to the implementer. Repair the handoff on unchanged work and preserve the review hold."],
