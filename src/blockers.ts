@@ -6,7 +6,7 @@ export type Work = Issue & {
   executionRunId?: string | null; monitorNextCheckAt?: string | null;
   descriptionTruncated?: boolean; completedAt?: string | null; projectWorkspaceId?: string | null;
   /** The latest runs, newest first. Read only for agent-assigned open work. */
-  recentRuns?: (RunRecord & { finishedAt?: string | null; scheduledRetryAt?: string | null })[];
+  recentRuns?: (RunRecord & { agentId?: string; finishedAt?: string | null; scheduledRetryAt?: string | null })[];
   activeRecoveryAction?: { status: string; kind: string; cause?: string; ownerType?: string } | null;
   blockerAttention?: Issue["blockerAttention"] & {
     state?: string; terminalBlockerIssueId?: string | null; directBlockerIssueId?: string | null;
@@ -26,6 +26,7 @@ export type Reason = "handoff" | "access" | "answered" | "evidence" | "scope" | 
 export type Finding = { reason: Reason; source: Work; commentId?: string };
 export type ReviewCase = { root: Work; findings: Finding[]; priority: number; pending: number; since: string };
 export type Completion = {
+  failedRevision?: string;
   issue: Work; completedAt: string; criteria: "missing" | "invalid" | "pending" | "failed" | "recordedPass";
 };
 export type Report = { cases: ReviewCase[]; skipped: number; checked: number; partial: boolean; completions?: Completion[] };
@@ -75,7 +76,12 @@ function overdueQuestion(r: RecordSet, now: number) {
   return pending.length > 0 && pending.every(d => d.kind === "ask_user_questions" && d.addresseeAgentId &&
     !d.addresseeUserId && d.resolverPolicy !== "human_only" && d.effectiveResolverPolicy !== "human_only") &&
     !r.approvals.some(a => ["pending", "revision_requested", "rejected"].includes(a.status)) &&
-    overdue(r.issue, now, 1) && pending.some(d => d.createdAt && weekdaysElapsed(d.createdAt, now, 1));
+    ((overdue(r.issue, now, 1) && pending.some(d => d.createdAt && weekdaysElapsed(d.createdAt, now, 1))) ||
+      pending.some(d => {
+        const run = r.issue.recentRuns?.find(x => x.agentId === d.addresseeAgentId);
+        return run?.status === "failed" && Date.parse(run.startedAt ?? "") >= Date.parse(d.createdAt ?? "") &&
+          Date.parse(run.finishedAt ?? "") <= now - 15 * 60_000 && !(Date.parse(run.scheduledRetryAt ?? "") > now);
+      }));
 }
 
 function resolved(r: RecordSet, now: number) {
@@ -134,7 +140,9 @@ export function completionChecks(records: RecordSet[], now: number): Completion[
     const criteria = !document ? "missing" : !definition ? "invalid" :
       definition.criteria.some(c => c.result === "failed") ? "failed" :
       definition.criteria.some(c => c.result === "pending") ? "pending" : "recordedPass";
-    result.push({ issue, completedAt: new Date(time).toISOString(), criteria });
+    const revision = definition?.document.latestRevisionId;
+    result.push({ issue, completedAt: new Date(time).toISOString(), criteria,
+      ...(criteria === "failed" && revision && /^[a-f0-9-]{36}$/i.test(revision) ? { failedRevision: revision } : {}) });
   }
   return result.sort((a,b) => b.completedAt.localeCompare(a.completedAt) || a.issue.id.localeCompare(b.issue.id));
 }

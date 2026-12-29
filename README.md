@@ -30,6 +30,14 @@ The command returns up to three prioritized cases and a separate list of recent 
 
 The CLI checks visible agent completions from the last seven days, including those without a structured Definition of Done. Each entry contains the task reference, completion time and criteria state. Compare these with the last review receipt. A missing or invalid document requires checking the original request and evidence. A pending result calls for verification. A failed result calls for correction. A recorded pass reflects the owner's criteria only. Preserve independent reviews and approvals. A recent promise to report back can also trigger a verification hint after 15 minutes without a continuation. Never infer authorization from a hint.
 
+An internal respondent's failed run prompts an earlier check after 15 minutes. A later successful run by the task owner does not prove that the respondent answered.
+
+### Returning confirmed gaps
+
+The coordinator can explicitly use `node dist/blockers.mjs --resume=TASK-1 --revision=<failedRevision>` within an assigned agent run. This requires the original run's agent ID, run ID and API access. When there is no document, first compare the original scope, decisions and actual delivery. Only if the latest specialist completion note demonstrates a definite gap, use `--confirmed-gap-comment=<note UUID> --completed-at=<scan timestamp>` in place of the revision. Ask for clarification when acceptance is unclear. Never infer failure from a missing document.
+
+The command rechecks the task, actor, specialist, approvals, outstanding decisions and source evidence. It submits a single reopen and resume comment on the existing task with the agent's own permissions. The host enforces authorization. A confirmed start requires a new running attempt from the assigned agent. Check the original history after any uncertain result. Never replay a comment automatically. Recheck the actual delivery separately.
+
 ## Definition of Done
 
 A workflow status of **Done** starts as **Completion unverified**. For structured acceptance, the responsible user or, when there is no responsible user, the original human requester creates a task document with the key `definition-of-done`. They confirm each criterion and record the evidence they checked. The document may contain plain JSON or a fenced JSON block.

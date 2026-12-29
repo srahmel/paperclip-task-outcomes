@@ -1,5 +1,8 @@
 import { briefing } from "./briefing.ts";
 import { scan } from "./scan.ts";
+import { resumeFailed } from "./resume.ts";
+
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 
 async function main() {
   const { PAPERCLIP_API_URL, PAPERCLIP_API_KEY, PAPERCLIP_COMPANY_ID } = process.env;
@@ -13,20 +16,39 @@ async function main() {
   const signal = AbortSignal.timeout(90_000);
   const exclusions = process.argv.slice(2).filter(s => s.startsWith("--exclude="))
     .map(s => s.slice("--exclude=".length).trim().toLowerCase()).filter(Boolean);
-  const report = await scan(PAPERCLIP_COMPANY_ID, async path => {
+  const read = async (path: string) => {
     const response = await fetch(url + path, {
       method: "GET", signal, redirect: "error", cache: "no-store",
       headers: { Authorization: "Bearer " + PAPERCLIP_API_KEY, Accept: "application/json" },
     });
     if (!response.ok) throw new Error();
     return response.json();
-  }, { signal, includeCompletions: true, exclude: exclusions.length ? i => exclusions.some(term =>
+  };
+  const task = process.argv.find(s => s.startsWith("--resume="))?.slice(9);
+  if (task !== undefined) {
+    const run = process.env.PAPERCLIP_RUN_ID;
+    if (!run || !uuid.test(run)) throw new Error();
+    const result = await resumeFailed({ company: PAPERCLIP_COMPANY_ID, agent: process.env.PAPERCLIP_AGENT_ID ?? "",
+      task, revision: process.argv.find(s => s.startsWith("--revision="))?.slice(11) ?? "",
+      gapComment: process.argv.find(s => s.startsWith("--confirmed-gap-comment="))?.split("=")[1],
+      completedAt: process.argv.find(s => s.startsWith("--completed-at="))?.split("=")[1],
+      german: process.argv.includes("--de") }, read, async (path, body) => {
+      const response = await fetch(url + path, { method: "POST", signal, redirect: "error",
+        headers: { Authorization: "Bearer " + PAPERCLIP_API_KEY, "X-Paperclip-Run-Id": run, "Content-Type": "application/json" },
+        body: JSON.stringify(body) });
+      if (!response.ok) throw new Error();
+    });
+    console.log(JSON.stringify(result));
+    if (result.state !== "started") process.exitCode = 2;
+    return;
+  }
+  const report = await scan(PAPERCLIP_COMPANY_ID, read, { signal, includeCompletions: true, exclude: exclusions.length ? i => exclusions.some(term =>
     [i.identifier, i.title, i.description ?? "", i.projectId ?? ""].some(value => value.toLowerCase().includes(term))) : undefined });
   console.log(JSON.stringify(briefing(report, process.argv.includes("--de") ? "de" : "en"), null, 2));
   if (report.partial) process.exitCode = 2;
 }
 
 main().catch(() => {
-  console.error("Task Outcomes could not check this run. Verify the Paperclip API and assigned access. Use the existing queue.");
+  console.error("Task Outcomes could not verify the operation. Check the original task and run history before any retry.");
   process.exitCode = 1;
 });
