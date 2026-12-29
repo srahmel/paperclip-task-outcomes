@@ -2,6 +2,9 @@ import type { Reason } from "./blockers.ts";
 
 type Actions = Record<Reason, [string, string]>;
 const de: Actions = {
+  unfinished: ["Rückmeldung fehlt", "Der Lauf endete mit einer angekündigten Rückmeldung. Ergebnis und Folgeprüfung kontrollieren. Freigaben erhalten und keine Aktion blind wiederholen."],
+  internal: ["Interne Frage überfällig", "Zustellung und letzten Lauf des Empfängers prüfen. Fehlende Voraussetzung klären und erst nach Bestätigung auf der vorhandenen Karte antworten."],
+  review: ["Prüfung steckt fest", "Urteil, Prüfrunden und Rückgabe an den Bearbeiter prüfen. Bei unverändertem Stand den Rückweg klären und die Prüfsperre erhalten."],
   scope: ["Auftrag und Lieferumfang vergleichen", "Offene Kriterien mit dem geplanten oder gelieferten Stand abgleichen. Fehlende Funktionen intern weiterverfolgen."],
   access: ["Zugriff prüfen", "Den gemeldeten Fehler im betroffenen Lauf prüfen. Erst die vorhandene Konfiguration und erlaubte Alternativen vergleichen."],
   answered: ["Frühere Antwort prüfen", "Prüfen, welche Aktion die Antwort abdeckt und ob die Ausführung oder der Nachweis noch fehlt."],
@@ -16,6 +19,9 @@ const de: Actions = {
   definition: ["Abnahmekriterien prüfen", "Die gespeicherten Kriterien passen möglicherweise nicht mehr zum Auftrag. Den aktuellen Umfang prüfen."],
 };
 const en: Actions = {
+  unfinished: ["Follow-up missing", "The run ended with a promise to report back. Verify the result and continuation. Preserve approvals and avoid replaying the action."],
+  internal: ["Internal question overdue", "Check delivery and the recipient’s latest run. Verify the prerequisite before answering the existing question."],
+  review: ["Review stalled", "Check the verdict, round limit and return to the implementer. Repair the handoff on unchanged work and preserve the review hold."],
   scope: ["Check delivery scope", "Compare outstanding criteria with the planned or delivered result. Keep missing features assigned."],
   access: ["Check access", "Verify the reported error in the affected run. Compare existing settings and authorized alternatives first."],
   answered: ["Review earlier response", "Check what the decision covers and whether execution or verification is still missing."],

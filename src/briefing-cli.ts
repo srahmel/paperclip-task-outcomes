@@ -20,7 +20,7 @@ async function main() {
     });
     if (!response.ok) throw new Error();
     return response.json();
-  }, { signal, exclude: exclusions.length ? i => exclusions.some(term =>
+  }, { signal, includeCompletions: true, exclude: exclusions.length ? i => exclusions.some(term =>
     [i.identifier, i.title, i.description ?? "", i.projectId ?? ""].some(value => value.toLowerCase().includes(term))) : undefined });
   console.log(JSON.stringify(briefing(report, process.argv.includes("--de") ? "de" : "en"), null, 2));
   if (report.partial) process.exitCode = 2;

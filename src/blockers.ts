@@ -4,27 +4,31 @@ export type Work = Issue & {
   visibility: string; scope: string; priority?: string; originKind?: string;
   hiddenAt?: string | null; privacyRootIssueId?: string | null; privacyParentIssueId?: string | null;
   executionRunId?: string | null; monitorNextCheckAt?: string | null;
-  descriptionTruncated?: boolean;
+  descriptionTruncated?: boolean; completedAt?: string | null;
   /** The latest runs, newest first. Read only for agent-assigned open work. */
-  recentRuns?: RunRecord[];
+  recentRuns?: (RunRecord & { finishedAt?: string | null; scheduledRetryAt?: string | null })[];
   activeRecoveryAction?: { status: string; kind: string; cause?: string; ownerType?: string } | null;
   blockerAttention?: Issue["blockerAttention"] & {
     state?: string; terminalBlockerIssueId?: string | null; directBlockerIssueId?: string | null;
   };
 };
 export type Decision = {
+  kind?: string; addresseeUserId?: string | null; resolverPolicy?: string;
   status: string; addresseeAgentId?: string | null; resolvedAt?: string | null;
   dismissedAt?: string | null; createdAt?: string; effectiveResolverPolicy?: string;
 };
 export type RecordSet = {
-  issue: Work; comments: Comment[]; approvals: (Approval & { updatedAt?: string })[];
+  issue: Work; comments: (Comment & { authorAgentId?: string | null; createdByRunId?: string | null })[]; approvals: (Approval & { updatedAt?: string })[];
   decisions: Decision[]; document: IssueDocument | null;
 };
 export type Reason = "handoff" | "access" | "answered" | "evidence" | "scope" | "failed" | "stale" | "unowned" | "stopped" | "definition" |
-  "waiting" | "stuck";
+  "waiting" | "stuck" | "internal" | "review" | "unfinished";
 export type Finding = { reason: Reason; source: Work; commentId?: string };
 export type ReviewCase = { root: Work; findings: Finding[]; priority: number; pending: number; since: string };
-export type Report = { cases: ReviewCase[]; skipped: number; checked: number; partial: boolean };
+export type Completion = {
+  issue: Work; completedAt: string; criteria: "missing" | "invalid" | "pending" | "failed" | "recordedPass";
+};
+export type Report = { cases: ReviewCase[]; skipped: number; checked: number; partial: boolean; completions?: Completion[] };
 
 export function visible(i: Work, company: string, projects: Set<string>) {
   // Open handoffs retain a privacy parent too. Only a privacy root or private visibility denotes inherited privacy.
@@ -33,10 +37,11 @@ export function visible(i: Work, company: string, projects: Set<string>) {
     (!i.projectId || projects.has(i.projectId));
 }
 
-const active = (i: Work) => Boolean(i.executionRunId || (i.activeRun && ["queued", "running"].includes(i.activeRun.status)));
+const active = (i: Work) => Boolean(i.executionRunId || (i.activeRun && ["queued", "running"].includes(i.activeRun.status)) ||
+  i.recentRuns?.some(r => ["queued", "running"].includes(r.status)));
 const scheduled = (i: Work, now: number) => Date.parse(i.monitorNextCheckAt ?? "") > now;
 const strength: Record<Reason, number> = {
-  failed: 100, stuck: 97, waiting: 95, scope: 90, answered: 85, evidence: 80, access: 75, handoff: 70,
+  failed: 100, review: 99, unfinished: 98, stuck: 97, internal: 96, waiting: 95, scope: 90, answered: 85, evidence: 80, access: 75, handoff: 70,
   definition: 60, unowned: 55, stopped: 50, stale: 45,
 };
 const day = 86_400_000;
@@ -45,7 +50,11 @@ const day = 86_400_000;
 export function overdue(i: Work, now: number, weekdays = 2) {
   const followUp = Date.parse(i.monitorNextCheckAt ?? "");
   if (Number.isFinite(followUp)) return followUp <= now;
-  let due = Date.parse(activityBasis(i));
+  return weekdaysElapsed(activityBasis(i), now, weekdays);
+}
+
+function weekdaysElapsed(start: string, now: number, weekdays: number) {
+  let due = Date.parse(start);
   if (!Number.isFinite(due)) return false;
   for (let days = 0; days < weekdays;) {
     due += day;
@@ -57,6 +66,15 @@ export function overdue(i: Work, now: number, weekdays = 2) {
 function waiting(r: RecordSet) {
   return r.approvals.some(a => ["pending", "revision_requested", "rejected"].includes(a.status)) ||
     r.decisions.some(d => d.status === "pending" && !d.dismissedAt);
+}
+
+// Inspect delivery of an internal question without resolving it or reviving the waiting owner.
+function overdueQuestion(r: RecordSet, now: number) {
+  const pending = r.decisions.filter(d => d.status === "pending" && !d.dismissedAt);
+  return pending.length > 0 && pending.every(d => d.kind === "ask_user_questions" && d.addresseeAgentId &&
+    !d.addresseeUserId && d.resolverPolicy !== "human_only" && d.effectiveResolverPolicy !== "human_only") &&
+    !r.approvals.some(a => ["pending", "revision_requested", "rejected"].includes(a.status)) &&
+    overdue(r.issue, now, 1) && pending.some(d => d.createdAt && weekdaysElapsed(d.createdAt, now, 1));
 }
 
 function resolved(r: RecordSet, now: number) {
@@ -76,6 +94,34 @@ const optional = /(?:kein (?:blocker|hindernis)|nicht blockierend|not (?:a )?blo
 const ids = (s: string) => s.match(/\b(?:dpl_[a-zA-Z0-9]{10,}|[0-9a-f]{12,40})\b/g) ?? [];
 const latestNotes = (r: RecordSet) => r.comments.filter(c => !c.deletedAt)
   .sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 5);
+
+function unfinishedRun(r: RecordSet, now: number) {
+  const run = r.issue.recentRuns?.[0];
+  const note = latestNotes(r)[0];
+  if (!run?.runId || run.status !== "succeeded" || !run.finishedAt || !note ||
+      note.createdByRunId !== run.runId || !r.issue.assigneeAgentId || note.authorAgentId !== r.issue.assigneeAgentId ||
+      Date.parse(run.scheduledRetryAt ?? "") > now || !(Date.parse(run.finishedAt) <= now - 15 * 60_000)) return;
+  // Only surface a verification hint. Even a stale human card remains an independent hold.
+  if (r.decisions.some(d => d.status === "pending" && !d.dismissedAt &&
+    !(Date.parse(d.createdAt ?? "") < Date.parse(run.startedAt ?? "")))) return;
+  if (r.approvals.some(a => !["approved","cancelled"].includes(a.status))) return;
+  if (/ich melde mich.{0,30}sobald|läuft (?:noch |jetzt )?im hintergrund|running in the background|(?:will|’ll|'ll) (?:report back|update you) (?:when|once)/i.test(note.body.slice(-600))) return note.id;
+}
+
+export function completionChecks(records: RecordSet[], now: number): Completion[] {
+  const result: Completion[] = [];
+  for (const {issue, document} of records) {
+    const time = Date.parse(issue.completedAt ?? "");
+    if (issue.status !== "done" || !issue.assigneeAgentId || active(issue) ||
+        !(time >= now - 7 * day && time <= now)) continue;
+    const definition = readDefinition(issue, document);
+    const criteria = !document ? "missing" : !definition ? "invalid" :
+      definition.criteria.some(c => c.result === "failed") ? "failed" :
+      definition.criteria.some(c => c.result === "pending") ? "pending" : "recordedPass";
+    result.push({ issue, completedAt: new Date(time).toISOString(), criteria });
+  }
+  return result.sort((a,b) => b.completedAt.localeCompare(a.completedAt) || a.issue.id.localeCompare(b.issue.id));
+}
 const refs = (r: RecordSet) => [r.issue.blockerAttention?.directBlockerIssueId,
   r.issue.blockerAttention?.terminalBlockerIssueId, ...(r.issue.blockedBy ?? [])
     .filter(x => !["done", "cancelled"].includes(x.status)).map(x => x.id)].filter((id): id is string => !!id && id !== r.issue.id);
@@ -113,7 +159,18 @@ function inspect(group: RecordSet[], root: Work, now: number): ReviewCase | null
     }
     // Repeated failures surface even while a retry runs, because the retry usually repeats them.
     if (i.status !== "done" && stuckRuns(i.recentRuns).stuck) add("stuck", i);
-    if (i.status === "done" || active(i) || waiting(r) || scheduled(i, now)) continue;
+    if (i.status === "done" || active(i) || scheduled(i, now)) continue;
+    const unfinished = unfinishedRun(r, now);
+    if (unfinished) add("unfinished", i, unfinished);
+    if (waiting(r)) {
+      if (i.assigneeAgentId && !i.assigneeUserId && overdueQuestion(r, now)) add("internal", i);
+      continue;
+    }
+    if (i.status === "blocked" && i.assigneeAgentId && !i.assigneeUserId &&
+        i.activeRecoveryAction?.status === "active" && i.activeRecoveryAction.cause === "execution_review_participant_recovery") {
+      add("review", i);
+      continue;
+    }
     const linked = refs(r);
     const related = open.filter(t => linked.includes(t.issue.id) || refs(t).includes(i.id));
     if (related.some(busy) || linked.some(id => !byId.has(id))) continue;

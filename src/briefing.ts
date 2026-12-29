@@ -9,6 +9,8 @@ export function briefing(report: Report, language: "de" | "en", limit = 3) {
   return {
     checked: report.checked, partial: report.partial, skipped: report.skipped,
     totalCases: report.cases.length, reviewOnly: true,
+    ...(report.completions ? { completions: report.completions.map(({issue, completedAt, criteria}) =>
+      ({task: ref(issue), completedAt, criteria})) } : {}),
     cases: report.cases.slice(0, limit).map(item => ({
       task: ref(item.root), priority: copy.priority[item.priority], pendingCriteria: item.pending,
       checks: item.findings.map(f => ({

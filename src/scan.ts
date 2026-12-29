@@ -1,12 +1,12 @@
 import { DEFINITION_KEY, type IssueDocument, type Comment, type Run, type RunRecord } from "./outcomes.ts";
-import { review, visible, type Work, type RecordSet, type Report } from "./blockers.ts";
+import { completionChecks, review, visible, type Work, type RecordSet, type Report } from "./blockers.ts";
 import { eachLimited } from "./paging.ts";
 
 export type Read = <T>(path: string) => Promise<T>;
 type Project = { id: string; visibility: string };
 type Documents = { items: { issueId: string; document: IssueDocument | null }[] };
 type Options = {
-  now?: number; signal?: AbortSignal; projectId?: string;
+  now?: number; signal?: AbortSignal; projectId?: string; includeCompletions?: boolean;
   exclude?: (issue: Work) => boolean;
   onProgress?: (checked: number, total: number) => void;
 };
@@ -23,7 +23,7 @@ export async function scan(company: string, read: Read, options: Options = {}): 
   async function collect(status: string) {
     const query = new URLSearchParams({ status, limit: "100", sortField: "id", sortDir: "asc", excludeRoutineExecutions: "true" });
     if (status === "done") {
-      // Closed records need a full read only if a definition exists. Skip expensive live-run projection.
+      // The coordinator also checks recent completions without a structured definition.
       query.set("view", "index");
       query.set("updatedSince", new Date(now - 7 * 86400000).toISOString());
     }
@@ -43,7 +43,8 @@ export async function scan(company: string, read: Read, options: Options = {}): 
           }
         } catch { signal?.throwIfAborted(); partial = true; }
       }
-      for (const i of allowed) if (i.status !== "done" || docs.has(i.id)) rows.set(i.id, i);
+      for (const i of allowed) if (i.status !== "done" || docs.has(i.id) ||
+        (options.includeCompletions && i.assigneeAgentId && Date.parse(i.completedAt ?? "") >= now - 7 * 86400000)) rows.set(i.id, i);
       if (list.length < 100) return;
       const cursor = list.at(-1)?.id;
       if (!cursor || cursor === query.get("afterId")) break;
@@ -57,7 +58,8 @@ export async function scan(company: string, read: Read, options: Options = {}): 
     const path = "/issues/" + encodeURIComponent(listed.id);
     try {
       const doc = docs.get(listed.id) ?? null;
-      const load = (listed.descriptionTruncated && (listed.assigneeUserId || options.exclude)) || listed.status === "blocked" || doc;
+      const load = (listed.descriptionTruncated && (listed.assigneeUserId || options.exclude)) || listed.status === "blocked" || doc ||
+        (options.includeCompletions && listed.status === "done");
       const issue = load ? await read<Work>(path) : { ...listed };
       if (options.exclude?.(issue)) return;
       if (issue.id !== listed.id || !visible(issue, company, projects) || issue.status !== listed.status ||
@@ -89,5 +91,6 @@ export async function scan(company: string, read: Read, options: Options = {}): 
     finally { options.onProgress?.(records.length + skipped, rows.size); }
   }, signal);
   signal?.throwIfAborted();
-  return { cases: review(records, now), checked: records.length, skipped, partial: partial || skipped > 0 };
+  return { cases: review(records, now), checked: records.length, skipped, partial: partial || skipped > 0,
+    ...(options.includeCompletions ? { completions: completionChecks(records, now) } : {}) };
 }

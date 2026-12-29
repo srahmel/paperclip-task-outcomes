@@ -31,6 +31,81 @@ function chain() {
 }
 const reasons = (...rows: RecordSet[]) => review(rows, now).flatMap(c => c.findings.map(f => f.reason));
 
+test("idle internal questions surface once without prompting a protected or active wait", () => {
+  const task = row("1", {status:"in_review", updatedAt:old});
+  const question = {kind:"ask_user_questions", status:"pending", addresseeAgentId:"ops", createdAt:old};
+  task.decisions = [question, question];
+  assert.deepEqual(reasons(task), ["internal"]);
+  for (const change of [{addresseeAgentId:null}, {kind:"request_confirmation"}, {addresseeUserId:"owner"},
+    {resolverPolicy:"human_only"}, {effectiveResolverPolicy:"human_only"}, {createdAt:fresh}]) {
+    task.decisions = [{...question, ...change}];
+    assert.deepEqual(reasons(task), []);
+  }
+  task.decisions = [question];
+  task.approvals = [{id:"hold", status:"pending"}];
+  assert.deepEqual(reasons(task), []);
+  task.approvals = [];
+  task.issue.monitorNextCheckAt = new Date(now + 1000).toISOString();
+  assert.deepEqual(reasons(task), []);
+  task.issue.monitorNextCheckAt = null;
+  task.issue.recentRuns = [{status:"queued"}];
+  assert.deepEqual(reasons(task), []);
+});
+
+test("review recovery can be stranded after successful runs", () => {
+  const task = row("2", {recentRuns:[{status:"succeeded"},{status:"succeeded"}],
+    activeRecoveryAction:{status:"active",kind:"stranded_assigned_issue",cause:"execution_review_participant_recovery"}});
+  assert.deepEqual(reasons(task), ["review"]);
+  task.issue.activeRun = {id:"r",status:"running"};
+  assert.deepEqual(reasons(task), []);
+  task.issue.activeRun = null;
+  task.decisions = [{status:"pending",effectiveResolverPolicy:"human_only"}];
+  assert.deepEqual(reasons(task), []);
+  task.decisions = [];
+  task.issue.activeRecoveryAction = null;
+  assert.deepEqual(reasons(task), ["stopped"]);
+});
+
+test("a promise on the last completed run is a hint, never a resolution", () => {
+  const task = row("3", {status:"in_review", recentRuns:[{runId:"r", status:"succeeded",startedAt:fresh,finishedAt:fresh}]});
+  task.comments.push({id:"c",createdAt:fresh,createdByRunId:"r",authorAgentId:"coordinator",
+    body:"Ich melde mich, sobald es fertig ist."});
+  task.decisions.push({status:"pending",createdAt:old,effectiveResolverPolicy:"human_only"});
+  assert.deepEqual(reasons(task), ["unfinished"]);
+  assert.equal(task.decisions[0].status, "pending");
+  task.decisions[0].createdAt = fresh;
+  assert.deepEqual(reasons(task), []);
+  task.decisions[0].createdAt = old;
+  task.issue.recentRuns![0].scheduledRetryAt = new Date(now + 1000).toISOString();
+  assert.deepEqual(reasons(task), []);
+  task.issue.recentRuns![0].scheduledRetryAt = null;
+  task.comments[0].createdByRunId = "other";
+  assert.deepEqual(reasons(task), []);
+});
+
+test("the coordinator sees recent completions without criteria separately from urgent blockers", async () => {
+  const items = ["none","failed","pending","passed","invalid","previous","secret"].map(id =>
+    row(id, {status:"done",completedAt:id === "previous" ? "2025-12-01T10:00Z" : fresh,
+      visibility:id === "secret" ? "private" : "open"}));
+  criteria(items[1],"failed");
+  criteria(items[2],"pending");
+  criteria(items[3],"passed");
+  criteria(items[4],"passed");
+  items[4].document!.updatedByAgentId = "agent";
+  const read = async (path:string) => {
+    if (path.endsWith("/projects")) return [{id:"project",visibility:"open"}];
+    if (path.includes("/issues?")) return path.includes("status=done") ? items.map(t=>t.issue) : [];
+    if (path.includes("/issue-documents?")) return {items:items.map(t=>({issueId:t.issue.id,document:t.document}))};
+    return items.find(t=>path==="/issues/"+t.issue.id)?.issue;
+  };
+  const result = await scan("acme",read as Read,{now,includeCompletions:true});
+  assert.equal(result.partial,false);
+  const brief = briefing(result,"de",1);
+  assert.equal(brief.cases.length,1);
+  assert.deepEqual(brief.completions?.map(c=>c.criteria),["failed","invalid","missing","recordedPass","pending"]);
+  assert.doesNotMatch(JSON.stringify(brief),/Check the release|test receipt|secret|previous/);
+});
+
 test("a covered chain yields one stable case, source references and an internal review brief", () => {
   const {parent, plan, lookup} = chain();
   criteria(parent, "pending", "dpl_0123456789ab");
