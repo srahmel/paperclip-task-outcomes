@@ -29,7 +29,8 @@ export type Completion = {
   failedRevision?: string;
   issue: Work; completedAt: string; criteria: "missing" | "invalid" | "pending" | "failed" | "recordedPass";
 };
-export type Report = { cases: ReviewCase[]; skipped: number; checked: number; partial: boolean; completions?: Completion[] };
+export type Report = { cases: ReviewCase[]; skipped: number; checked: number; partial: boolean; completions?: Completion[];
+  openReviews?: Work[] };
 
 export function visible(i: Work, company: string, projects: Set<string>) {
   // Open handoffs retain a privacy parent too. Only a privacy root or private visibility denotes inherited privacy.

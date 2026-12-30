@@ -3,10 +3,12 @@ import {
   type Related, type Run, type RunRecord,
 } from "./outcomes.ts";
 import { eachLimited, type StreamSpec } from "./paging.ts";
+import { pendingDecision } from "./close.ts";
+import type { Decision } from "./blockers.ts";
 
 type Named = { id: string; name: string };
-type Membership = { user?: { id: string; name: string | null; email: string } | null };
-export type Meta = { projects: Named[]; agents: Named[]; people: Named[] };
+type Membership = { status:string; membershipRole:string; user?: { id: string; name: string | null; email: string } | null };
+export type Meta = { projects: Named[]; agents: Named[]; people: Named[]; companyOwners:string[] };
 
 async function request<T>(path: string, signal: AbortSignal | undefined, init: RequestInit = {}): Promise<T> {
   const response = await fetch("/api" + path, { credentials: "same-origin", signal, cache: "no-store", ...init });
@@ -33,7 +35,8 @@ export async function getMeta(company: string, signal: AbortSignal): Promise<Met
     get<{ members: Membership[] }>(base + "/members", signal).catch(() => ({ members: [] })),
   ]);
   const people = members.members.flatMap(({ user }) => user ? [{ id: user.id, name: user.name || user.email }] : []);
-  return { projects, agents, people };
+  const companyOwners = members.members.flatMap(m => m.user && m.status === "active" && m.membershipRole === "owner" ? [m.user.id] : []);
+  return { projects, agents, people, companyOwners };
 }
 
 /** One server page of issues, newest activity first. */
@@ -86,15 +89,17 @@ export async function getDetails(company: string, id: string, signal: AbortSigna
   const base = "/issues/" + encodeURIComponent(id);
   const issue = await get<Issue>(base, signal);
   if (issue.companyId !== company) throw new Error("Issue outside active company.");
-  const [children, approvals, documents, comments, runs, context] = await Promise.all([
+  const [children, approvals, documents, comments, runs, context, decisions] = await Promise.all([
     listChildren(company, issue.id, signal),
     get<Approval[]>(base + "/approvals", signal),
     get<IssueDocument[]>(base + "/documents", signal),
     includeComments ? get<Comment[]>(base + "/comments", signal) : Promise.resolve([]),
     get<Run[]>(base + "/live-runs", signal),
     issueContext(company, issue, signal),
+    includeComments ? get<Decision[]>(base + "/interactions", signal) : Promise.resolve([]),
   ]);
-  return { issue, children, approvals, document: documents.find((doc) => doc.key === DEFINITION_KEY) ?? null, comments, runs, context };
+  return { issue, children, approvals, document: documents.find((doc) => doc.key === DEFINITION_KEY) ?? null, comments, runs, context,
+    pendingDecision:pendingDecision(decisions) };
 }
 
 const historyLength = 5;

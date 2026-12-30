@@ -1,4 +1,5 @@
 export const en = {
+  closeTask: "Close as done",
   title: "Task Outcomes", subtitle: "See what was delivered and what needs to happen next.",
   search: "Search tasks", searchHint: "Title or issue number…", project: "Project", allProjects: "All projects",
   result: "Outcome", allResults: "All outcomes", timeframe: "Period", recent: "Last 4 weeks", anyTime: "Any time",
@@ -39,6 +40,7 @@ export const en = {
 };
 
 export const de: Record<keyof typeof en, string> = {
+  closeTask: "Aufgabe abschließen",
   title: "Aufgabenergebnisse", subtitle: "Was wurde geliefert und was ist der nächste Schritt?",
   search: "Aufgaben suchen", searchHint: "Titel oder Aufgabennummer…", project: "Projekt", allProjects: "Alle Projekte",
   result: "Ergebnis", allResults: "Alle Ergebnisse", timeframe: "Zeitraum", recent: "Letzte 4 Wochen", anyTime: "Gesamter Zeitraum",
@@ -74,6 +76,6 @@ export const de: Record<keyof typeof en, string> = {
   resolveFirst: "Kläre zuerst den nächsten Schritt, bevor du den Abschluss bestätigst.", failedFirst: "Ein Kriterium ist nicht erfüllt. Stimme zuerst die Korrektur ab.",
   cancelReason: "Grund (optional)", cancelSubmit: "Diese Aufgabe abbrechen", stepLabel: "Kommentar für die Aufgabe",
   sendSubmit: "Kommentar senden", back: "Zurück", saving: "Wird gespeichert…", saved: "Gespeichert. Die Aufgabe wurde aktualisiert.",
-  actionError: "Die Änderung wurde nicht gespeichert. Prüfe deinen Zugriff und versuche es erneut.",
+  actionError: "Der aktuelle Stand konnte nicht bestätigt werden. Lade die Aufgabe neu und prüfe das Ergebnis.",
   confirmedComment: "Abschluss in Aufgabenergebnissen bestätigt: ", cancelledComment: "In Aufgabenergebnissen abgebrochen.", stepComment: "Nächster Schritt: ",
 };

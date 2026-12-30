@@ -1,6 +1,8 @@
 import { briefing } from "./briefing.ts";
 import { scan } from "./scan.ts";
 import { resumeFailed } from "./resume.ts";
+import { closeVerified } from "./close.ts";
+import { readFileSync } from "node:fs";
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 
@@ -25,21 +27,27 @@ async function main() {
     return response.json();
   };
   const task = process.argv.find(s => s.startsWith("--resume="))?.slice(9);
-  if (task !== undefined) {
+  const close = process.argv.find(s => s.startsWith("--close="))?.slice(8);
+  if (task !== undefined && close !== undefined) throw new Error();
+  if (task !== undefined || close !== undefined) {
     const run = process.env.PAPERCLIP_RUN_ID;
     if (!run || !uuid.test(run)) throw new Error();
-    const result = await resumeFailed({ company: PAPERCLIP_COMPANY_ID, agent: process.env.PAPERCLIP_AGENT_ID ?? "",
-      task, revision: process.argv.find(s => s.startsWith("--revision="))?.slice(11) ?? "",
-      gapComment: process.argv.find(s => s.startsWith("--confirmed-gap-comment="))?.split("=")[1],
-      completedAt: process.argv.find(s => s.startsWith("--completed-at="))?.split("=")[1],
-      german: process.argv.includes("--de") }, read, async (path, body) => {
-      const response = await fetch(url + path, { method: "POST", signal, redirect: "error",
+    const write = async (path:string, body:Record<string,unknown>) => {
+      const response = await fetch(url + path, { method: close !== undefined ? "PATCH" : "POST", signal, redirect: "error",
         headers: { Authorization: "Bearer " + PAPERCLIP_API_KEY, "X-Paperclip-Run-Id": run, "Content-Type": "application/json" },
         body: JSON.stringify(body) });
       if (!response.ok) throw new Error();
-    });
+    };
+    const common = {company:PAPERCLIP_COMPANY_ID, agent:process.env.PAPERCLIP_AGENT_ID ?? "", german:process.argv.includes("--de")};
+    const result = close !== undefined ? await closeVerified({...common, task:close,
+      updatedAt:process.argv.find(s => s.startsWith("--updated-at="))?.split("=")[1] ?? "",
+      receiptComment:process.argv.find(s => s.startsWith("--receipt-comment="))?.split("=")[1],
+      evidence:process.stdin.isTTY ? "" : readFileSync(0,"utf8")}, read,write) :
+      await resumeFailed({...common, task:task!, revision: process.argv.find(s => s.startsWith("--revision="))?.slice(11) ?? "",
+        gapComment: process.argv.find(s => s.startsWith("--confirmed-gap-comment="))?.split("=")[1],
+        completedAt: process.argv.find(s => s.startsWith("--completed-at="))?.split("=")[1]}, read,write);
     console.log(JSON.stringify(result));
-    if (result.state !== "started") process.exitCode = 2;
+    if (result.state !== "started" && result.state !== "closed") process.exitCode = 2;
     return;
   }
   const report = await scan(PAPERCLIP_COMPANY_ID, read, { signal, includeCompletions: true, exclude: exclusions.length ? i => exclusions.some(term =>

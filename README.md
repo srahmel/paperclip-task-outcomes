@@ -32,6 +32,12 @@ The CLI checks visible agent completions from the last seven days, including tho
 
 An internal respondent's failed run prompts an earlier check after 15 minutes. A later successful run by the task owner does not prove that the respondent answered.
 
+### Closing verified work
+
+The coordinator with the CEO role reviews idle tasks from `openReviews` against the request and actual results. Pipe a brief verification note into `node dist/blockers.mjs --close=TASK-1 --updated-at=<updatedAt from the review>` using UTF-8. For external work, verify the existing decision and external receipt independently. Add `--receipt-comment=<UUID>` to link the specialist's receipt on that task. The CLI checks the reference and authorship. The coordinator must verify the contents. A task title mentioning a send, payment or release can require this extra reference. The command uses the agent's existing permissions and records evidence on the original issue. Only `closed` confirms a read-back of Done. The coordinator cannot sign a human review or overwrite owner criteria.
+
+The assigned human owner can use **Close as done** to confirm delivery. Company owners can close other eligible tasks with their own evidence while preserving the original owner's criteria. The action rechecks current work and decisions before submission.
+
 ### Returning confirmed gaps
 
 The coordinator can explicitly use `node dist/blockers.mjs --resume=TASK-1 --revision=<failedRevision>` within an assigned agent run. This requires the original run's agent ID, run ID and API access. When there is no document, first compare the original scope, decisions and actual delivery. Only if the latest specialist completion note demonstrates a definite gap, use `--confirmed-gap-comment=<note UUID> --completed-at=<scan timestamp>` in place of the revision. Ask for clarification when acceptance is unclear. Never infer failure from a missing document.

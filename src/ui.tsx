@@ -2,6 +2,7 @@ import { useHostContext, useHostLocation, useHostNavigation, usePluginAction, us
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { addComment, checkRecordedDefinitions, fetchIssuePage, get, getDetails, getMeta, pageContexts, saveDefinition, updateIssue, type Meta } from "./api.ts";
 import { scan } from "./scan.ts";
+import { humanClose } from "./close.ts";
 import { blockerCopy } from "./blocker-copy.ts";
 import type { Finding, Report } from "./blockers.ts";
 import { ROUTE } from "./manifest.ts";
@@ -24,7 +25,6 @@ const pageSize = 50;
 const autoPages = 5;
 const fourWeeks = 28 * 24 * 60 * 60 * 1000;
 const settled = ["verified", "cancelled"];
-const blockingSteps = ["dependency", "child", "approval", "approvalFollowUp", "checkRuns", "running", "queued", "resolveBlocker"];
 
 function useCopy() {
   const [language, setLanguage] = useState(document.documentElement.lang);
@@ -179,7 +179,8 @@ function AiSuggestion({ details, language, copy, onResult }: {
 
 type Mode = "confirm" | "cancel" | "send";
 
-function TaskActions({ details, result, copy, ownerName, aiAction, onChanged }: {
+function TaskActions({ details, result, copy, ownerName, aiAction, onChanged, companyOwner }: {
+  companyOwner: boolean;
   details: Details; result: Assessment; copy: Copy; ownerName: (id: string) => string;
   aiAction?: string; onChanged: () => void;
 }) {
@@ -191,10 +192,10 @@ function TaskActions({ details, result, copy, ownerName, aiAction, onChanged }: 
   const field = useId();
   if (settled.includes(result.outcome)) return null;
   const owner = taskOwner(issue);
-  const confirmBlocker = !owner ? copy.noOwner
-    : owner !== userId ? format(copy.ownerOnly, { name: ownerName(owner) })
-    : result.outcome === "failed" ? copy.failedFirst
-    : blockingSteps.includes(result.next.key) ? copy.resolveFirst
+  const permission = humanClose(details,userId,companyOwner);
+  const confirmBlocker = permission === "owner" ? (owner ? format(copy.ownerOnly, { name: ownerName(owner) }) : copy.noOwner)
+    : permission === "failed" ? copy.failedFirst
+    : permission === "held" ? copy.resolveFirst
     : null;
   const closed = ["done", "cancelled"].includes(issue.status);
 
@@ -211,9 +212,23 @@ function TaskActions({ details, result, copy, ownerName, aiAction, onChanged }: 
     setStatus("saving");
     try {
       if (mode === "confirm") {
-        const body = confirmedDefinition(issue, result.definition, value, copy.confirmTitle);
-        await saveDefinition(issue.id, body, details.document?.latestRevisionId ?? null);
-        if (issue.status !== "done") await updateIssue(issue.id, { status: "done", comment: copy.confirmedComment + value });
+        const fresh = await getDetails(issue.companyId, issue.id, new AbortController().signal);
+        if (confirmBlocker || humanClose(fresh,userId,companyOwner) !== permission ||
+            fresh.issue.updatedAt !== issue.updatedAt || fresh.issue.status !== issue.status ||
+            fresh.document?.latestRevisionId !== details.document?.latestRevisionId) throw new Error();
+        if (permission === "confirm") {
+          const body = confirmedDefinition(issue, result.definition, value, copy.confirmTitle);
+          await saveDefinition(issue.id, body, details.document?.latestRevisionId ?? null);
+        }
+        if (issue.status !== "done") {
+          await updateIssue(issue.id, { status: "done", comment: copy.confirmedComment + value });
+          const after = await get<Issue>("/issues/" + issue.id);
+          if (after.status !== "done") {
+            setMode(null);
+            onChanged();
+            return;
+          }
+        }
       } else if (mode === "cancel") {
         await updateIssue(issue.id, { status: "cancelled", comment: value ? copy.cancelledComment + " " + value : copy.cancelledComment });
       } else if (mode === "send") {
@@ -230,7 +245,7 @@ function TaskActions({ details, result, copy, ownerName, aiAction, onChanged }: 
   return <section className="to-actions">
     <h3>{copy.decide}</h3>
     {!mode && <div className="to-buttons">
-      <button type="button" disabled={Boolean(confirmBlocker)} aria-describedby={confirmBlocker ? field + "-why" : undefined} onClick={() => start("confirm")}>{copy.confirmDone}</button>
+      <button type="button" disabled={Boolean(confirmBlocker)} aria-describedby={confirmBlocker ? field + "-why" : undefined} onClick={() => start("confirm")}>{closed ? copy.confirmDone : copy.closeTask}</button>
       <button type="button" onClick={() => start("send")}>{copy.sendStep}</button>
       {!closed && <button type="button" onClick={() => start("cancel")}>{copy.cancelTask}</button>}
     </div>}
@@ -254,7 +269,8 @@ function TaskActions({ details, result, copy, ownerName, aiAction, onChanged }: 
   </section>;
 }
 
-function TaskDialog({ companyId, id, issue, project, ownerName, close, onChecked, onSuggestion, onMutation }: {
+function TaskDialog({ companyId, id, issue, project, ownerName, close, onChecked, onSuggestion, onMutation, companyOwner }: {
+  companyOwner: boolean;
   companyId: string; id: string; issue: Issue | undefined; project: string; close: () => void;
   ownerName: (id: string) => string; onChecked: (details: Details) => void;
   onSuggestion: (issueId: string, entry: AiEntry) => void; onMutation?: () => void;
@@ -303,7 +319,7 @@ function TaskDialog({ companyId, id, issue, project, ownerName, close, onChecked
           {result.next.owner && <p className="to-muted">{copy.owner} · {ownerName(assignment(result.next.owner))}</p>}
         </section>
         {!settled.includes(result.outcome) && <AiSuggestion details={data} language={language} copy={copy} onResult={handleSuggestion} />}
-        <TaskActions details={data} result={result} copy={copy} ownerName={ownerName} aiAction={aiAction}
+        <TaskActions details={data} result={result} copy={copy} ownerName={ownerName} aiAction={aiAction} companyOwner={companyOwner}
           onChanged={() => { setRevision((value) => value + 1); onMutation?.(); }} />
         <section>
           <h3>{copy.request}</h3>
@@ -445,6 +461,7 @@ function NoCompany() {
 type List = { key: string; issues: Issue[]; more: boolean; loading: boolean; error?: true };
 
 function CompanyOutcomes({ companyId }: { companyId: string }) {
+  const { userId } = useHostContext();
   const { copy, language } = useCopy();
   const navigation = useHostNavigation();
   const location = useHostLocation();
@@ -720,6 +737,7 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
     </>}
     </>}
     {activeId && <TaskDialog key={activeId} companyId={companyId} id={activeId} issue={selectedIssue}
+      companyOwner={Boolean(userId && meta.data?.companyOwners.includes(userId))}
       project={projects.get(selectedIssue?.projectId ?? "") ?? ""} ownerName={ownerName} close={close}
       onChecked={onChecked} onSuggestion={onSuggestion} onMutation={isReview ? reload : undefined} />}
   </main>;

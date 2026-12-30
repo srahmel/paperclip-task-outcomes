@@ -10,6 +10,9 @@ export type Assignment = {
 export type Related = Assignment & { id: string; identifier: string; title: string; status: string };
 
 export type Issue = Related & {
+  executionState?: { status?: string; currentParticipant?: { type: string; agentId?: string; userId?: string } };
+  executionPolicy?: { stages: unknown[] }; scheduledRetry?: unknown; executionBlocker?: unknown;
+  executionRunId?: string | null;
   companyId: string;
   projectId: string | null;
   project?: { name: string } | null;
@@ -43,6 +46,7 @@ export type RunRecord = { runId?: string; status: string; errorCode?: string | n
 export type Criterion = { title: string; result: "passed" | "pending" | "failed"; evidence: string };
 export type Definition = { criteria: Criterion[]; document: IssueDocument };
 export type Details = {
+  pendingDecision?: boolean;
   issue: Issue;
   children: Related[];
   approvals: Approval[];

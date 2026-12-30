@@ -1,6 +1,7 @@
 import { DEFINITION_KEY, type IssueDocument, type Comment, type Run, type RunRecord } from "./outcomes.ts";
 import { completionChecks, review, visible, type Work, type RecordSet, type Report } from "./blockers.ts";
 import { eachLimited } from "./paging.ts";
+import { pendingDecision, reviewHeld } from "./close.ts";
 
 export type Read = <T>(path: string) => Promise<T>;
 type Project = { id: string; visibility: string };
@@ -59,7 +60,7 @@ export async function scan(company: string, read: Read, options: Options = {}): 
     try {
       const doc = docs.get(listed.id) ?? null;
       const load = (listed.descriptionTruncated && (listed.assigneeUserId || options.exclude)) || listed.status === "blocked" || doc ||
-        (options.includeCompletions && listed.status === "done");
+        (options.includeCompletions && ["done","in_review","in_progress"].includes(listed.status));
       const issue = load ? await read<Work>(path) : { ...listed };
       if (options.exclude?.(issue)) return;
       if (issue.id !== listed.id || !visible(issue, company, projects) || issue.status !== listed.status ||
@@ -92,5 +93,12 @@ export async function scan(company: string, read: Read, options: Options = {}): 
   }, signal);
   signal?.throwIfAborted();
   return { cases: review(records, now), checked: records.length, skipped, partial: partial || skipped > 0,
-    ...(options.includeCompletions ? { completions: completionChecks(records, now) } : {}) };
+    ...(options.includeCompletions ? { completions: completionChecks(records, now),
+      openReviews: records.filter(({issue,decisions,approvals}) =>
+        ["in_review","in_progress"].includes(issue.status) && !!issue.assigneeAgentId && !issue.assigneeUserId &&
+        !issue.activeRun && !issue.executionRunId && !issue.scheduledRetry && !issue.monitorNextCheckAt &&
+        !issue.executionBlocker && !issue.blockerAttention?.unresolvedBlockerCount && !reviewHeld(issue) &&
+        !pendingDecision(decisions) && approvals.every(a => ["approved","cancelled"].includes(a.status)))
+        .map(row => row.issue).sort((a,b) => a.updatedAt.localeCompare(b.updatedAt)),
+    } : {}) };
 }
