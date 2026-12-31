@@ -9,6 +9,7 @@ const outcomeStatuses: Record<string, string[] | null> = {
   verification: null,
   unverified: ["done"],
   verified: ["done"],
+  accepted: ["done"], rework: ["done"], evidence: ["done"],
   failed: null,
   cancelled: ["cancelled"],
 };

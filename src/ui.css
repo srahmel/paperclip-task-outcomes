@@ -78,9 +78,9 @@
   font-size: .78rem;
   background: var(--muted);
 }
-.to-badge[data-outcome="verified"] { background: color-mix(in srgb, seagreen 15%, var(--background)); }
-.to-badge[data-outcome="failed"] { background: color-mix(in srgb, var(--destructive) 15%, var(--background)); }
-.to-badge[data-outcome="unverified"], .to-badge[data-outcome="verification"] {
+.to-badge[data-outcome="accepted"], .to-badge[data-outcome="verified"] { background: color-mix(in srgb, seagreen 15%, var(--background)); }
+.to-badge[data-outcome="rework"], .to-badge[data-outcome="failed"] { background: color-mix(in srgb, var(--destructive) 15%, var(--background)); }
+.to-badge[data-outcome="evidence"], .to-badge[data-outcome="unverified"], .to-badge[data-outcome="verification"] {
   background: color-mix(in srgb, darkorange 12%, var(--background));
 }
 .to-more { margin-top: .5rem; }

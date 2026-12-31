@@ -1,5 +1,5 @@
 import {
-  DEFINITION_KEY, type Approval, type Comment, type Context, type Details, type Issue, type IssueDocument,
+  DEFINITION_KEY, REVIEW_KEY, type Approval, type Comment, type Context, type Details, type Issue, type IssueDocument,
   type Related, type Run, type RunRecord,
 } from "./outcomes.ts";
 import { eachLimited, type StreamSpec } from "./paging.ts";
@@ -7,8 +7,13 @@ import { pendingDecision } from "./close.ts";
 import type { Decision } from "./blockers.ts";
 
 type Named = { id: string; name: string };
+type Agent = Named & { role: string; companyId: string; status: string };
+export function coordinatorFor(company: string, agents: Agent[]) {
+  const candidates = agents.filter(a => a.companyId === company && a.role === "ceo" && a.status !== "terminated");
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
 type Membership = { status:string; membershipRole:string; user?: { id: string; name: string | null; email: string } | null };
-export type Meta = { projects: Named[]; agents: Named[]; people: Named[]; companyOwners:string[] };
+export type Meta = { projects: Named[]; agents: Agent[]; people: Named[]; companyOwners:string[] };
 
 async function request<T>(path: string, signal: AbortSignal | undefined, init: RequestInit = {}): Promise<T> {
   const response = await fetch("/api" + path, { credentials: "same-origin", signal, cache: "no-store", ...init });
@@ -31,7 +36,7 @@ export async function getMeta(company: string, signal: AbortSignal): Promise<Met
   const base = companyPath(company);
   const [projects, agents, members] = await Promise.all([
     get<Named[]>(base + "/projects", signal),
-    get<Named[]>(base + "/agents", signal).catch(() => []),
+    get<Agent[]>(base + "/agents", signal).catch(() => []),
     get<{ members: Membership[] }>(base + "/members", signal).catch(() => ({ members: [] })),
   ]);
   const people = members.members.flatMap(({ user }) => user ? [{ id: user.id, name: user.name || user.email }] : []);
@@ -63,29 +68,30 @@ async function listChildren(company: string, parentId: string, signal: AbortSign
 }
 
 /**
- * Load full details for the issues of one page that carry a Definition of Done.
+ * Load full details for the issues of one page that carry an owner or coordinator review.
  * The batch route returns only issues readable under the current viewer's session.
  */
 export async function checkRecordedDefinitions(company: string, issues: Issue[], signal: AbortSignal, onDetails: (details: Details) => void) {
-  const candidates = issues.filter((issue) => (issue.responsibleUserId || issue.createdByUserId) && issue.status !== "cancelled");
+  const candidates = issues.filter(i => i.status !== "cancelled" && (i.status === "done" || i.responsibleUserId || i.createdByUserId));
+  const agents = await get<Agent[]>(companyPath(company) + "/agents", signal).catch(() => []);
   for (let offset = 0; offset < candidates.length; offset += 100) {
-    const query = new URLSearchParams({
-      key: DEFINITION_KEY,
-      issueIds: candidates.slice(offset, offset + 100).map(({ id }) => id).join(","),
-      includeBody: "false",
-    });
-    const { items } = await get<{ items: { issueId: string; document: object | null }[] }>(
-      companyPath(company) + "/issue-documents?" + query, signal,
-    );
-    const withDocument = items.filter(({ document }) => document).map(({ issueId }) => issueId);
-    await eachLimited(withDocument, 4, async (issueId) => {
-      const detail = await getDetails(company, issueId, signal, false).catch(() => undefined);
+    const ids = candidates.slice(offset, offset + 100).map(i => i.id);
+    const recorded = new Set<string>();
+    for (const key of [DEFINITION_KEY, REVIEW_KEY]) {
+      const query = new URLSearchParams({ key, issueIds: ids.join(","), includeBody: "false" });
+      const { items } = await get<{ items: { issueId: string; document: object | null }[] }>(
+        companyPath(company) + "/issue-documents?" + query, signal,
+      );
+      for (const row of items) if (row.document && ids.includes(row.issueId)) recorded.add(row.issueId);
+    }
+    await eachLimited([...recorded], 4, async (id) => {
+      const detail = await getDetails(company, id, signal, false, agents).catch(() => undefined);
       if (detail && !signal.aborted) onDetails(detail);
     }, signal);
   }
 }
 
-export async function getDetails(company: string, id: string, signal: AbortSignal, includeComments = true): Promise<Details> {
+export async function getDetails(company: string, id: string, signal: AbortSignal, includeComments = true, agents?: Agent[]): Promise<Details> {
   const base = "/issues/" + encodeURIComponent(id);
   const issue = await get<Issue>(base, signal);
   if (issue.companyId !== company) throw new Error("Issue outside active company.");
@@ -96,10 +102,12 @@ export async function getDetails(company: string, id: string, signal: AbortSigna
     includeComments ? get<Comment[]>(base + "/comments", signal) : Promise.resolve([]),
     get<Run[]>(base + "/live-runs", signal),
     issueContext(company, issue, signal),
-    includeComments ? get<Decision[]>(base + "/interactions", signal) : Promise.resolve([]),
+    get<Decision[]>(base + "/interactions", signal),
   ]);
   return { issue, children, approvals, document: documents.find((doc) => doc.key === DEFINITION_KEY) ?? null, comments, runs, context,
-    pendingDecision:pendingDecision(decisions) };
+    reviewDocument: documents.find(doc => doc.key === REVIEW_KEY),
+    coordinator: coordinatorFor(company, agents ?? await get<Agent[]>(companyPath(company) + "/agents", signal).catch(() => [])),
+    pendingDecision: pendingDecision(decisions) };
 }
 
 const historyLength = 5;

@@ -1,3 +1,4 @@
+import { reviewQueue, coordinatorBrief } from "./review-queue.ts";
 import { briefing } from "./briefing.ts";
 import { scan } from "./scan.ts";
 import { resumeFailed } from "./resume.ts";
@@ -15,7 +16,7 @@ async function main() {
   if (!(base.protocol === "https:" || (local && base.protocol === "http:")) ||
       base.username || base.password || base.search || base.hash) throw new Error();
   const url = base.href.replace(/\/+$/, "").replace(/\/api$/, "") + "/api";
-  const signal = AbortSignal.timeout(90_000);
+  let signal = AbortSignal.timeout(process.argv.includes("--review-queue") ? 240_000 : 90_000);
   const exclusions = process.argv.slice(2).filter(s => s.startsWith("--exclude="))
     .map(s => s.slice("--exclude=".length).trim().toLowerCase()).filter(Boolean);
   const read = async (path: string) => {
@@ -28,6 +29,11 @@ async function main() {
   };
   const task = process.argv.find(s => s.startsWith("--resume="))?.slice(9);
   const close = process.argv.find(s => s.startsWith("--close="))?.slice(8);
+  if (process.argv.includes("--review-queue")) {
+    if (task !== undefined || close !== undefined) throw new Error();
+    console.log(JSON.stringify(await reviewQueue(PAPERCLIP_COMPANY_ID, read, exclusions)));
+    return;
+  }
   if (task !== undefined && close !== undefined) throw new Error();
   if (task !== undefined || close !== undefined) {
     const run = process.env.PAPERCLIP_RUN_ID;
@@ -52,7 +58,18 @@ async function main() {
   }
   const report = await scan(PAPERCLIP_COMPANY_ID, read, { signal, includeCompletions: true, exclude: exclusions.length ? i => exclusions.some(term =>
     [i.identifier, i.title, i.description ?? "", i.projectId ?? ""].some(value => value.toLowerCase().includes(term))) : undefined });
-  console.log(JSON.stringify(briefing(report, process.argv.includes("--de") ? "de" : "en"), null, 2));
+  const german = process.argv.includes("--de");
+  let completionReview;
+  if (process.env.PAPERCLIP_AGENT_ID && process.env.PAPERCLIP_RUN_ID) {
+    signal = AbortSignal.timeout(240_000);
+    try {
+      completionReview = await coordinatorBrief(PAPERCLIP_COMPANY_ID, process.env.PAPERCLIP_AGENT_ID, read, exclusions, german);
+    } catch {
+      report.partial = true;
+      completionReview = { partial: true, reason: "Check the paginated Done list under your own access." };
+    }
+  }
+  console.log(JSON.stringify({ ...briefing(report, german ? "de" : "en"), completionReview }, null, 2));
   if (report.partial) process.exitCode = 2;
 }
 

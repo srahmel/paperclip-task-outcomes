@@ -1,6 +1,6 @@
 import { useHostContext, useHostLocation, useHostNavigation, usePluginAction, usePluginData } from "@paperclipai/plugin-sdk/ui";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
-import { addComment, checkRecordedDefinitions, fetchIssuePage, get, getDetails, getMeta, pageContexts, saveDefinition, updateIssue, type Meta } from "./api.ts";
+import { coordinatorFor, addComment, checkRecordedDefinitions, fetchIssuePage, get, getDetails, getMeta, pageContexts, saveDefinition, updateIssue, type Meta } from "./api.ts";
 import { scan } from "./scan.ts";
 import { humanClose } from "./close.ts";
 import { blockerCopy } from "./blocker-copy.ts";
@@ -20,11 +20,11 @@ type Load<T> = { data?: T; error?: true };
 type Assessment = ReturnType<typeof assess>;
 type AiEntry = { action: string; createdAt: string; stale: boolean };
 type Suggestion = { action: string; sourceIds: string[]; createdAt: string; cached: boolean };
-const outcomes: Outcome[] = ["open", "verification", "unverified", "verified", "failed", "cancelled"];
+const outcomes: Outcome[] = ["open", "verification", "unverified", "accepted", "rework", "evidence", "verified", "failed", "cancelled"];
 const pageSize = 50;
 const autoPages = 5;
 const fourWeeks = 28 * 24 * 60 * 60 * 1000;
-const settled = ["verified", "cancelled"];
+const settled = ["accepted", "verified", "cancelled"];
 
 function useCopy() {
   const [language, setLanguage] = useState(document.documentElement.lang);
@@ -190,7 +190,7 @@ function TaskActions({ details, result, copy, ownerName, aiAction, onChanged, co
   const [text, setText] = useState("");
   const [status, setStatus] = useState<"saving" | "saved" | "error" | null>(null);
   const field = useId();
-  if (settled.includes(result.outcome)) return null;
+  if (settled.includes(result.outcome) && !(result.outcome === "accepted" && taskOwner(issue) === userId)) return null;
   const owner = taskOwner(issue);
   const permission = humanClose(details,userId,companyOwner);
   const confirmBlocker = permission === "owner" ? (owner ? format(copy.ownerOnly, { name: ownerName(owner) }) : copy.noOwner)
@@ -314,6 +314,9 @@ function TaskDialog({ companyId, id, issue, project, ownerName, close, onChecked
       {data && result && <>
         <section>
           <Badge outcome={result.outcome} copy={copy} />
+          {result.review && <p className="to-request"><Link to={issuePath(data.issue) + "#document-coordinator-review"}>
+            {result.review.coordinator.name} · {copy[result.review.decision]} · {new Intl.DateTimeFormat(language, { dateStyle: "medium" }).format(new Date(result.review.updatedAt))}
+          </Link><br />{result.review.reason}</p>}
           <h3>{copy.next}</h3>
           <p><Next result={result} copy={copy} /></p>
           {result.next.owner && <p className="to-muted">{copy.owner} · {ownerName(assignment(result.next.owner))}</p>}
@@ -325,7 +328,7 @@ function TaskDialog({ companyId, id, issue, project, ownerName, close, onChecked
           <h3>{copy.request}</h3>
           <p className="to-request">{data.issue.description || copy.noDescription}</p>
         </section>
-        <section>
+        {(!result.review || data.document) && <section>
           <h3>{copy.criteria}</h3>
           {result.definition ? <>
             <ul>{result.definition.criteria.map((criterion) => <li key={criterion.title}>
@@ -334,7 +337,7 @@ function TaskDialog({ companyId, id, issue, project, ownerName, close, onChecked
             </li>)}</ul>
             <p className="to-muted"><Link to={issuePath(data.issue) + "#document-definition-of-done"}>{copy.examined}</Link> · {new Intl.DateTimeFormat(language, { dateStyle: "medium" }).format(new Date(result.definition.document.updatedAt))}</p>
           </> : <p>{copy.missingDefinition}</p>}
-        </section>
+        </section>}
         {(data.children.length > 0 || Boolean(data.issue.blockedBy?.length)) && <section>
           <h3>{copy.links}</h3>
           <ul>{[...new Map([...data.children, ...(data.issue.blockedBy ?? [])].map((item) => [item.id, item])).values()].map((item) =>
@@ -527,7 +530,7 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
       void pageContexts(companyId, page, controller.signal, (id, context) => {
         setContexts((previous) => ({ ...previous, [id]: context }));
       }).catch(() => undefined);
-      // Definitions refine the outcome badges progressively after the rows are visible.
+      // Review documents refine the outcome badges after the rows are visible.
       void checkRecordedDefinitions(companyId, page, controller.signal, (details) => {
         setChecked((previous) => ({ ...previous, [details.issue.id]: details }));
       }).catch(() => undefined);
@@ -544,6 +547,7 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
     const controller = new AbortController();
     const specs = streamSpecs({ projectId, q: searchTerm, outcome: resultFilter, period }, new Date(Date.now() - fourWeeks));
     pager.current = { key: queryKey, streams: createStreams(specs), controller, loading: false };
+    setChecked({});
     setList({ key: queryKey, issues: [], more: true, loading: true });
     setTarget({ count: pageSize, budget: autoPages });
     void loadPage();
@@ -585,10 +589,13 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
   const owners = new Map([...(meta.data?.agents ?? []), ...(meta.data?.people ?? [])].map(({ id, name }) => [id, name]));
   const ownerName = (id: string) => id ? owners.get(id) ?? copy.unknownOwner : copy.unassigned;
   const current = list.key === queryKey;
+  const coordinator = coordinatorFor(companyId, meta.data?.agents ?? []);
   const items = (current ? list.issues : []).map((listed) => {
     const detail = checked[listed.id];
     const issue = detail?.issue ?? listed;
-    return { issue, ...assess(issue, detail, contexts[listed.id] ?? detail?.context) };
+    const assessment = assess(issue, detail, contexts[listed.id] ?? detail?.context);
+    if (assessment.next.key === "collectEvidence" && coordinator) assessment.next.owner = { assigneeAgentId: coordinator.id };
+    return { issue, ...assessment };
   }).filter(({ outcome, next }) => {
     if (resultFilter && outcome !== resultFilter) return false;
     if (ownerId && (assignment(next.owner) || "unassigned") !== ownerId) return false;
@@ -703,7 +710,7 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
     {current && list.issues.length > 0 && <>
       <p className="to-muted to-caption">{copy.presentation} {format(copy.loadedCount, { count: list.issues.length })}{list.more && " · " + copy.moreAvailable}</p>
       {!items.length && !list.loading ? <p role="status">{copy.empty}</p> : <ul className="to-list">
-        {items.map(({ issue, outcome, next, runs }) => {
+        {items.map(({ issue, outcome, next, runs, review }) => {
           const project = projects.get(issue.projectId ?? "");
           const suggestion = suggestions[issue.id];
           const stale = suggestion?.stale;
@@ -712,9 +719,12 @@ function CompanyOutcomes({ companyId }: { companyId: string }) {
               <p className="to-muted"><span translate="no">{issue.identifier}</span>{project && " · " + project}</p>
               <a href={navigation.resolveHref(to("task", issue.id))} onClick={(event) => open(event, issue.id)}>{issue.title}</a>
             </div>
-            <div><Badge outcome={outcome} copy={copy} /></div>
+            <div><Badge outcome={outcome} copy={copy} />
+              {review && <p className="to-muted">{review.coordinator.name}{outcome !== review.decision && " · " + copy[review.decision]}</p>}
+            </div>
             <div>
-              <Next result={{ next, runs }} copy={copy} />
+              {review && <p className="to-request">{review.reason}</p>}
+              {outcome !== "accepted" && <Next result={{ next, runs }} copy={copy} />}
               {next.owner && <p className="to-muted">{ownerName(assignment(next.owner))}</p>}
               {suggestion && !settled.includes(outcome) && <p className="to-ai-line" data-stale={stale || undefined}>
                 <span className="to-muted">{copy.suggested}{stale && " · " + copy.outdated}:</span> {suggestion.action}
@@ -752,7 +762,7 @@ export function IssueOutcome() {
   return <section className="to-inline">
     <style>{styles}</style>
     <h3>{copy.result}</h3>
-    {assessment && <><Badge outcome={assessment.outcome} copy={copy} /><p><Next result={assessment} copy={copy} /></p></>}
+    {assessment && <><Badge outcome={assessment.outcome} copy={copy} />{assessment.review && <p>{assessment.review.coordinator.name} · {assessment.review.reason}</p>}<p><Next result={assessment} copy={copy} /></p></>}
     <Link to={ROUTE + "?task=" + encodeURIComponent(entityId)}>{copy.title}</Link>
   </section>;
 }

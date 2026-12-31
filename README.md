@@ -44,9 +44,17 @@ The coordinator can explicitly use `node dist/blockers.mjs --resume=TASK-1 --rev
 
 The command rechecks the task, actor, specialist, approvals, outstanding decisions and source evidence. It submits a single reopen and resume comment on the existing task with the agent's own permissions. The host enforces authorization. A confirmed start requires a new running attempt from the assigned agent. Check the original history after any uncertain result. Never replay a comment automatically. Recheck the actual delivery separately.
 
+## Coordinator decisions
+
+The current company's CEO can record a separate decision on a completed task in the issue document `coordinator-review`. The JSON body contains version 1, the exact title, scope (full description or an empty string), completedAt, decision (accepted, rework or evidence) and a nonempty reason with a reference or next action. Use the current base revision for corrections. Recheck the task after saving. Only the server-attributed coordinator's document for this completion counts. A changed scope or completion invalidates the decision. Personal criteria, active work, outstanding approvals and required reviews retain precedence.
+
+The regular command adds `completionReview` automatically for an authenticated CEO agent run. This includes the oldest and newest outstanding receipts, internal follow-up references and the recording format. A failed queue read marks the report partial and preserves the other findings.
+
+Run `node dist/blockers.mjs --review-queue --exclude=Example` under the coordinator's own identity for an all-time receipt index. It includes completed routine executions. This mode excludes private work and matches exclusions against project names, project IDs, identifiers and titles. Description matches are flagged separately in `checkScope` because shared instructions may mention excluded entities. Check the original scope before reading evidence or acting. Counts reflect recorded decisions. The overview checks the full request and current dependencies separately. The command only reads data and never grants acceptance.
+
 ## Definition of Done
 
-A workflow status of **Done** starts as **Completion unverified**. For structured acceptance, the responsible user or, when there is no responsible user, the original human requester creates a task document with the key `definition-of-done`. They confirm each criterion and record the evidence they checked. The document may contain plain JSON or a fenced JSON block.
+A workflow status of **Done** starts as **Awaiting review**. For structured acceptance, the responsible user or, when there is no responsible user, the original human requester creates a task document with the key `definition-of-done`. They confirm each criterion and record the evidence they checked. The document may contain plain JSON or a fenced JSON block.
 
 ```json
 {

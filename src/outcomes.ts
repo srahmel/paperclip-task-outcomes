@@ -1,6 +1,7 @@
 export const DEFINITION_KEY = "definition-of-done";
 
-export type Outcome = "open" | "verification" | "unverified" | "verified" | "failed" | "cancelled";
+export const REVIEW_KEY = "coordinator-review";
+export type Outcome = "accepted" | "rework" | "evidence" | "open" | "verification" | "unverified" | "verified" | "failed" | "cancelled";
 
 export type Assignment = {
   assigneeAgentId?: string | null;
@@ -20,6 +21,7 @@ export type Issue = Related & {
   description: string | null;
   createdByUserId?: string | null;
   responsibleUserId?: string | null;
+  completedAt?: string | null;
   createdAt?: string;
   updatedAt: string;
   lastActivityAt?: string;
@@ -46,6 +48,8 @@ export type RunRecord = { runId?: string; status: string; errorCode?: string | n
 export type Criterion = { title: string; result: "passed" | "pending" | "failed"; evidence: string };
 export type Definition = { criteria: Criterion[]; document: IssueDocument };
 export type Details = {
+  coordinator?: { id: string; name: string };
+  reviewDocument?: IssueDocument;
   pendingDecision?: boolean;
   issue: Issue;
   children: Related[];
@@ -114,6 +118,24 @@ export function readDefinition(issue: Issue, document: IssueDocument | null): De
   }
 }
 
+export function readReview(issue: Issue, doc?: IssueDocument, coordinator?: Details["coordinator"], truncatedIndex = false) {
+  if (!doc || !coordinator?.id || doc.issueId !== issue.id || doc.key !== REVIEW_KEY ||
+      doc.updatedByAgentId !== coordinator.id || doc.updatedByUserId || issue.status !== "done" ||
+      !issue.completedAt || !(Date.parse(doc.updatedAt) >= Date.parse(issue.completedAt))) return null;
+  try {
+    const raw = doc.body.trim().replace(/^```json\s*([\s\S]*)\s*```$/i, "$1");
+    // Paperclip may expand escaped line breaks inside JSON string values.
+    const data = JSON.parse(raw.replace(/"(?:[^"\\]|\\[\s\S])*"/g, value =>
+      value.replaceAll("\n", "\\n").replaceAll("\r", "\\r").replaceAll("\t", "\\t")));
+    if (data.version !== 1 || data.title !== issue.title || typeof data.scope !== "string" ||
+        (truncatedIndex ? !issue.description || !data.scope.startsWith(issue.description) : data.scope !== (issue.description ?? "")) ||
+        data.completedAt !== issue.completedAt || typeof data.reason !== "string" || !data.reason.trim() ||
+        !["accepted", "rework", "evidence"].includes(data.decision)) return null;
+    return { decision: data.decision as "accepted" | "rework" | "evidence", reason: String(data.reason).trim(),
+      coordinator, updatedAt: doc.updatedAt };
+  } catch { return null; }
+}
+
 function isClosed(issue: Related): boolean {
   return ["done", "cancelled"].includes(issue.status);
 }
@@ -129,16 +151,21 @@ export function assess(issue: Issue, details?: Details, given?: Context) {
   const child = details?.children.find((item) => !isClosed(item));
   const activeRun = details?.runs.find(({ status }) => ["queued", "running"].includes(status)) ?? issue.activeRun;
   const blocked = Boolean(blocker || child || issue.blockerAttention?.unresolvedBlockerCount || issue.status === "blocked");
-  const canVerify = Boolean(details && definition && !blocked && !pendingApproval && !activeRun);
+  const review = readReview(issue, details?.reviewDocument, details?.coordinator);
+  const canVerify = Boolean(details && !blocked && !pendingApproval && !activeRun && !details.pendingDecision &&
+    !issue.executionRunId && !issue.scheduledRetry && !issue.executionBlocker && !issue.executionState?.currentParticipant &&
+    (!issue.executionPolicy?.stages?.length || issue.executionState?.status === "approved") &&
+    (!issue.executionState?.status || ["idle", "completed", "approved"].includes(issue.executionState.status)));
   let outcome: Outcome = "open";
   if (issue.status === "cancelled") outcome = "cancelled";
   else if (definition?.criteria.some(({ result }) => result === "failed")) outcome = "failed";
   else if (canVerify && definition?.criteria.every(({ result }) => result === "passed") && issue.status === "done") outcome = "verified";
   else if (issue.status === "in_review" || definition?.criteria.some(({ result }) => result === "pending")) outcome = "verification";
-  else if (issue.status === "done") outcome = "unverified";
+  else if (review && !details?.document && (review.decision !== "accepted" || canVerify)) outcome = review.decision;
+  else if (issue.status === "done") outcome = review ? "verification" : "unverified";
 
   let next: NextStep;
-  if (outcome === "cancelled" || outcome === "verified") next = { key: "noAction" };
+  if (outcome === "cancelled" || outcome === "verified" || outcome === "accepted") next = { key: "noAction" };
   else if (blocker && !isClosed(blocker)) next = { key: "dependency", related: blocker, owner: blocker };
   else if (child) next = { key: "child", related: child, owner: child };
   else if (pendingApproval?.status === "pending") next = { key: "approval", approval: pendingApproval };
@@ -146,17 +173,19 @@ export function assess(issue: Issue, details?: Details, given?: Context) {
   else if (runs.stuck && !isClosed(issue)) next = { key: "checkRuns", owner: issue };
   else if (activeRun) next = { key: activeRun.status === "queued" ? "queued" : "running", owner: issue };
   else if (blocked) next = { key: "resolveBlocker", owner: issue };
+  else if (outcome === "evidence") next = { key: "collectEvidence", owner: { assigneeAgentId: review!.coordinator.id } };
+  else if (outcome === "rework") next = { key: "correctDelivery", owner: issue };
   else if (outcome === "failed") next = { key: "correctDelivery", owner: issue };
   else if (outcome === "verification") next = { key: "checkDelivery", owner: issue };
   else if (outcome === "unverified") next = {
     key: "collectEvidence",
-    owner: issue.responsibleUserId || issue.createdByUserId
+    owner: details?.coordinator ? { assigneeAgentId: details.coordinator.id } : issue.responsibleUserId || issue.createdByUserId
       ? { assigneeUserId: issue.responsibleUserId || issue.createdByUserId }
       : issue,
   };
   else if (issue.assigneeAgentId || issue.assigneeUserId) next = { key: "continueWork", owner: issue };
   else next = { key: "assignOwner" };
-  return { outcome, next, definition, runs };
+  return { outcome, next, definition, runs, review };
 }
 
 export type Source = { id: string; label: string; text: string; path: string };
