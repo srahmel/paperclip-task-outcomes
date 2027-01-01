@@ -1,6 +1,7 @@
 import { visible, type Work, type Decision } from "./blockers.ts";
 import { assess, readDefinition, taskOwner, type Approval, type Details, type Issue, type IssueDocument, type Related } from "./outcomes.ts";
 import type { Read } from "./scan.ts";
+import { ancestry } from "./lineage.ts";
 
 type Task = Work;
 type Request = { company: string; agent: string; task: string; updatedAt: string; evidence: string; german: boolean;
@@ -88,6 +89,8 @@ export async function closeVerified(req: Request, read: Read, patch: Write) {
   if (!eligible(fresh) || fresh.id !== issue.id || fresh.status !== issue.status ||
       fresh.assigneeAgentId !== issue.assigneeAgentId || fresh.title !== issue.title || fresh.description !== issue.description)
     return hold("changed_or_protected");
+  if (fresh.parentId!==issue.parentId || await ancestry(read,company,allowed)(fresh)!=="clear")
+    return hold("cancelled_or_unverified_parent");
   const comment = (req.german ? "Ergebnis geprüft. " : "Delivery verified. ") + proof + receipt;
   await patch(base,{status:"done",comment});
   const after = await read<Task>(base);

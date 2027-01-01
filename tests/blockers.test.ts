@@ -31,6 +31,17 @@ function chain() {
 }
 const reasons = (...rows: RecordSet[]) => review(rows, now).flatMap(c => c.findings.map(f => f.reason));
 
+test("local denial prompts internal reconciliation without changing an approval",()=>{
+  const task=row("20",{status:"in_review"});
+  const card={status:"pending",effectiveResolverPolicy:"human_only",payload:{prompt:"Graph-Zustimmung erteilen?"}};
+  task.decisions=[card];
+  task.comments=[{id:"a",createdAt:fresh,body:"teams-list-chats: operation_forbidden"}];
+  assert.deepEqual(reasons(task),["localCheck"]);
+  assert.equal(card.status,"pending");
+  card.payload.prompt="Payment approval";
+  assert.deepEqual(reasons(task),[]);
+});
+
 test("open-task scope exclusions do not hide routing failures or admit unrelated entity mentions", () => {
   const {exclude,excludeProject} = scanExclusions(["example","a.b"]);
   const task = row("2").issue;

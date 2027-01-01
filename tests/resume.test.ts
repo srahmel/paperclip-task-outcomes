@@ -54,6 +54,8 @@ test("a missing definition requires explicit verification against the latest spe
   assert.equal(await exercise(missing,gap,1),"started");
 });
 test("respect assignment, recent edits, privacy, decisions and active work", async () => {
+  const child = {...issue,parentId:"parent"};
+  await exercise({"/issues/T-1":child,[base]:child,"/issues/parent":{...issue,id:"parent",status:"cancelled"}});
   for (const change of [{status:"in_review"},{visibility:"private"},{assigneeAgentId:agent},{description:"Liberty"},
     {updatedAt:"changed"},{scheduledRetry:{}},{executionBlocker:{}},{activeRun:{}},{assigneeUserId:"person"}])
     await exercise({[base]:{...issue,...change}});

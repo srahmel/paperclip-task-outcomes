@@ -14,6 +14,7 @@ export type Work = Issue & {
   };
 };
 export type Decision = {
+  title?:string | null; payload?: {prompt?:string;questions?:{prompt?:string}[]};
   kind?: string; addresseeUserId?: string | null; resolverPolicy?: string;
   status: string; addresseeAgentId?: string | null; resolvedAt?: string | null;
   dismissedAt?: string | null; createdAt?: string; effectiveResolverPolicy?: string;
@@ -25,7 +26,7 @@ export type RecordSet = {
 };
 export type Reason = "handoff" | "access" | "answered" | "evidence" | "scope" | "failed" | "stale" | "unowned" | "stopped" | "definition" |
   "waiting" | "stuck" | "internal" | "review" | "unfinished" | "workspace" | "unchanged" |
-  "paused" | "recipient" | "retryWait" | "humanReview" | "unblockStart";
+  "paused" | "recipient" | "retryWait" | "humanReview" | "unblockStart" | "localCheck";
 export type Finding = { reason: Reason; source: Work; commentId?: string };
 export type ReviewCase = { root: Work; findings: Finding[]; priority: number; pending: number; since: string };
 export type Completion = {
@@ -33,7 +34,7 @@ export type Completion = {
   issue: Work; completedAt: string; criteria: "missing" | "invalid" | "pending" | "failed" | "recordedPass";
 };
 export type Report = { cases: ReviewCase[]; skipped: number; checked: number; partial: boolean; completions?: Completion[];
-  openReviews?: Work[] };
+  openReviews?: Work[]; stoppedChildren?: Work[] };
 
 export function visible(i: Work, company: string, projects: Set<string>) {
   // Open handoffs retain a privacy parent too. Only a privacy root or private visibility denotes inherited privacy.
@@ -46,7 +47,7 @@ const active = (i: Work) => Boolean(i.executionRunId || (i.activeRun && ["queued
   i.recentRuns?.some(r => ["queued", "running"].includes(r.status)));
 const scheduled = (i: Work, now: number) => Date.parse(i.monitorNextCheckAt ?? "") > now;
 const strength: Record<Reason, number> = {
-  paused: 99, recipient: 99, retryWait: 100, humanReview: 95, unblockStart: 100,
+  paused: 99, recipient: 99, retryWait: 100, humanReview: 95, unblockStart: 100, localCheck:101,
   workspace: 99, unchanged: 98,
   failed: 100, review: 99, unfinished: 98, stuck: 97, internal: 96, waiting: 95, scope: 90, answered: 85, evidence: 80, access: 75, handoff: 70,
   definition: 60, unowned: 55, stopped: 50, stale: 45,
@@ -231,6 +232,15 @@ function inspect(group: RecordSet[], root: Work, now: number): ReviewCase | null
     }
     if (repeatedWait(r)) {
       add("retryWait", i);
+      continue;
+    }
+    // A provider approval request must not hide an earlier local denial.
+    // This is a prompt to reconcile the evidence, never authority to grant access.
+    if (r.decisions.some(d=>d.status==="pending" && !d.dismissedAt && !d.addresseeAgentId &&
+        d.effectiveResolverPolicy==="human_only" && /\b(graph|consent|zustimmung)\b/i.test(
+          [d.title,d.payload?.prompt,d.payload?.questions?.[0]?.prompt].join(" "))) &&
+        latestNotes(r).some(c=>/\boperation_forbidden\b/.test(c.body))) {
+      add("localCheck",i);
       continue;
     }
     if (!waiting(r) && missedUnblock(i)) {

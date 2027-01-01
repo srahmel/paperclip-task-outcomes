@@ -1,4 +1,4 @@
-import { reviewQueue, coordinatorBrief } from "./review-queue.ts";
+import { reviewQueue, coordinatorBrief, verifyBatch } from "./review-queue.ts";
 import { briefing } from "./briefing.ts";
 import { scan, scanExclusions } from "./scan.ts";
 import { resumeFailed } from "./resume.ts";
@@ -29,6 +29,14 @@ async function main() {
   };
   const task = process.argv.find(s => s.startsWith("--resume="))?.slice(9);
   const close = process.argv.find(s => s.startsWith("--close="))?.slice(8);
+  const batch = process.argv.find(s=>s.startsWith("--verify-batch="))?.slice(15);
+  if (batch!==undefined) {
+    if (task!==undefined || close!==undefined || process.argv.includes("--review-queue")) throw Error();
+    const checked=await verifyBatch(PAPERCLIP_COMPANY_ID,process.env.PAPERCLIP_AGENT_ID??"",batch.split(","),read,exclusions);
+    console.log(JSON.stringify(checked));
+    if(!checked.complete)process.exitCode=2;
+    return;
+  }
   if (process.argv.includes("--review-queue")) {
     if (task !== undefined || close !== undefined) throw new Error();
     console.log(JSON.stringify(await reviewQueue(PAPERCLIP_COMPANY_ID, read, exclusions)));
@@ -63,12 +71,13 @@ async function main() {
     signal = AbortSignal.timeout(240_000);
     try {
       completionReview = await coordinatorBrief(PAPERCLIP_COMPANY_ID, process.env.PAPERCLIP_AGENT_ID, read, exclusions, german);
+      if(completionReview?.unverified)report.partial=true;
     } catch {
       report.partial = true;
       completionReview = { partial: true, reason: "Check the paginated Done list under your own access." };
     }
   }
-  console.log(JSON.stringify({ ...briefing(report, german ? "de" : "en"), completionReview }, null, 2));
+  console.log(JSON.stringify({ completionReview, ...briefing(report, german ? "de" : "en") }, null, 2));
   if (report.partial) process.exitCode = 2;
 }
 

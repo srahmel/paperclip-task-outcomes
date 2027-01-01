@@ -2,6 +2,7 @@ import { DEFINITION_KEY, taskHistory, type IssueDocument, type Comment, type Run
 import { completionChecks, review, visible, type Work, type RecordSet, type Report } from "./blockers.ts";
 import { eachLimited } from "./paging.ts";
 import { pendingDecision, reviewHeld } from "./close.ts";
+import { ancestry } from "./lineage.ts";
 
 export type Read = <T>(path: string) => Promise<T>;
 type Project = { id: string; visibility: string; name?: string };
@@ -88,6 +89,8 @@ export async function scan(company: string, read: Read, options: Options = {}): 
     } catch { signal?.throwIfAborted(); partial = true; }
   }
   const records: RecordSet[] = [];
+  const lineage=ancestry(read,company,projects);
+  const stopped: Work[]=[];
   await eachLimited([...rows.values()], 4, async listed => {
     const path = "/issues/" + encodeURIComponent(listed.id);
     try {
@@ -98,6 +101,11 @@ export async function scan(company: string, read: Read, options: Options = {}): 
       if (options.exclude?.(issue)) return;
       if (issue.id !== listed.id || !visible(issue, company, projects) || issue.status !== listed.status ||
           (projectId && issue.projectId !== projectId)) { skipped++; return; }
+      if (issue.parentId) {
+        const state=await lineage(issue);
+        if (state==="unknown") { skipped++; return; }
+        if (state==="cancelled") { stopped.push(issue); return; }
+      }
       // The detail endpoint omits activity from comments and document edits included in the list.
       if (listed.lastActivityAt && Date.parse(listed.lastActivityAt) > Date.parse(issue.lastActivityAt ?? issue.updatedAt)) {
         issue.lastActivityAt = listed.lastActivityAt;
@@ -122,10 +130,11 @@ export async function scan(company: string, read: Read, options: Options = {}): 
       }
       records.push(record);
     } catch { signal?.throwIfAborted(); skipped++; }
-    finally { options.onProgress?.(records.length + skipped, rows.size); }
+    finally { options.onProgress?.(records.length + stopped.length + skipped, rows.size); }
   }, signal);
   signal?.throwIfAborted();
-  return { cases: review(records, now), checked: records.length, skipped, partial: partial || skipped > 0,
+  return { cases: review(records, now), checked: records.length + stopped.length, skipped, partial: partial || skipped > 0,
+    stoppedChildren: stopped.filter(i=>i.status!=="done"),
     ...(options.includeCompletions ? { completions: completionChecks(records, now),
       openReviews: records.filter(({issue,decisions,approvals,pausedAssignee}) => !pausedAssignee &&
         ["in_review","in_progress"].includes(issue.status) && !!issue.assigneeAgentId && !issue.assigneeUserId &&

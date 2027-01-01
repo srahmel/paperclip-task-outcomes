@@ -36,6 +36,11 @@ async function exercise(overrides:Record<string,unknown>={}, input:Parameters<ty
   return result.state;
 }
 
+test("a stopped assignment cannot become a verified delivery through its child",async()=>{
+  const child={...issue,parentId:"parent"};
+  await exercise({["/issues/"+task]:child,[base]:child,"/issues/parent":{...issue,id:"parent",status:"cancelled"}});
+});
+
 test("the coordinator records evidence on the original issue and verifies its final status",async()=>{
   assert.equal(await exercise({},req,1),"closed");
   assert.equal(await exercise({docs:{items:[{issueId:id,document:doc}]}},req,1,"in_review"),"check_status");

@@ -2,9 +2,10 @@ import type { Reason } from "./blockers.ts";
 
 type Actions = Record<Reason, [string, string]>;
 const de: Actions = {
-  paused: ["Zuständiger Agent ist pausiert", "Pause beibehalten. Die Koordination prüft Auftrag, Zugang und Unabhängigkeit, bestimmt eine geeignete Vertretung auf derselben Aufgabe und kontrolliert den Start. Keine weitere Erinnerung an den pausierten Agenten."],
+  localCheck: ["Plugin-Zugriff zuerst prüfen", "Vor einer weiteren Rückfrage die tatsächlich erlaubten Werkzeuge und die Berechtigung für die konkrete Verbindung prüfen. Eine lokale Ablehnung belegt keine fehlende Microsoft-Zustimmung. Keine Rechte ändern. Unbelegte Anfragen intern klären."],
+  paused: ["Zuständiger Agent ist pausiert", "Pausengrund prüfen. Browser-Push meldet neue Pausen auf angemeldeten Geräten. Zuständigkeit beibehalten, keine automatische Vertretung und keine erneute Erinnerung."],
   recipient: ["An einen Agenten adressiert, nur für Menschen beantwortbar", "Zuständigkeit und vorhandene Freigabe prüfen. Eine echte Freigabe beim Menschen belassen. Für eine rein interne Klärung die falsche Karte durch den Ersteller bereinigen lassen und eine Agentenfrage verwenden. Keine doppelte Anfrage."],
-  unblockStart: ["Zuständiger für die Klärung wurde nicht gestartet", "Den hinterlegten nächsten Schritt und die bisherigen Antworten hier prüfen. Die Klärung im laufenden Auftrag übernehmen oder direkt an den zuständigen Agenten geben. Den abgebrochenen Start nicht wiederholen."],
+  unblockStart: ["Zuständiger für die Klärung wurde nicht gestartet", "Den gespeicherten nächsten Schritt im aktuellen Lauf klären. Ausgeblendete Fragen belegen keinen aktuellen Handlungsbedarf. Alte TAN-Anforderungen nicht wiederholen. Unabhängige Arbeit fortsetzen und den Start prüfen."],
   retryWait: ["Neustarts trotz ausgeblendeter Rückfrage", "Die Rückfrage ist ausgeblendet und noch offen. Aktuellen Bedarf prüfen, die fehlende Voraussetzung mit Zuständigkeit festhalten und nur bei neuer Information fortsetzen. Keine alte Anmeldung oder Freigabe wiederholen."],
   humanReview: ["Prüfurteil einer Person fehlt", "Die zugewiesene Person muss direkt in der Prüfstufe entscheiden. Ein Kommentar ersetzt das Urteil nicht. Keine Übergabe oder erneute Anfrage auslösen."],
   workspace: ["Projektzuordnung prüfen", "Projekt und vorhandenes Repository abgleichen. Bei gebundenem Aufgabenordner die gemeinsame Quelle für den nächsten Lauf auswählen. Vor der Ausführung den tatsächlichen Pfad prüfen. Freigaben bleiben bestehen."],
@@ -26,8 +27,9 @@ const de: Actions = {
   definition: ["Abnahmekriterien prüfen", "Die gespeicherten Kriterien passen möglicherweise nicht mehr zum Auftrag. Den aktuellen Umfang prüfen."],
 };
 const en: Actions = {
+  localCheck: ["Check plugin access first", "Verify effective tools and connection grants before asking again. A local denial does not prove missing Microsoft consent. Reconcile unsupported requests internally and preserve access controls."],
   unblockStart: ["Unblock owner did not start", "Check the recorded next action and existing answers. Resolve it in the current assignment or route it directly to the responsible agent. Do not replay the cancelled wake."],
-  paused: ["Assigned agent is paused", "Keep the pause. Have the coordinator check scope, access and independence, select an eligible substitute on this task and verify the start. Do not remind the paused agent again."],
+  paused: ["Assigned agent is paused", "Check the pause reason. Browser push reports new pauses on subscribed devices. Preserve ownership and avoid automatic substitutes or duplicate reminders."],
   recipient: ["Agent addressed but only a person can answer", "Check authority and existing approvals. Preserve human decisions. For internal clarification have the creator reconcile the old card and use an agent question. Avoid duplicate requests."],
   retryWait: ["Retries despite a dismissed question", "The dismissed question remains pending. Check the current need, record the prerequisite and owner, and resume only on new input. Do not replay an old login or approval."],
   humanReview: ["Human review verdict required", "Only the assigned person can record the verdict in the review stage. Comments do not advance it. Avoid reassignment and duplicate requests."],

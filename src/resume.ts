@@ -2,6 +2,7 @@ import { visible, type Work, type Decision } from "./blockers.ts";
 import { readDefinition, type Approval, type IssueDocument, type RunRecord } from "./outcomes.ts";
 import type { Read } from "./scan.ts";
 import { pendingDecision } from "./close.ts";
+import { ancestry } from "./lineage.ts";
 
 type Request = { company: string; agent: string; task: string; revision: string; german: boolean;
   gapComment?: string; completedAt?: string };
@@ -61,6 +62,8 @@ export async function resumeFailed(req: Request, read: Read, post: Post, now = D
       note.deletedAt || !note.body?.trim() || !(Date.parse(note.createdAt) >= Date.parse(fresh.completedAt!))) {
     return hold("stale_or_unconfirmed");
   }
+  if (fresh.parentId!==issue.parentId || await ancestry(read,company,projectIds)(fresh)!=="clear")
+    return hold("cancelled_or_unverified_parent");
   // Agent comments have no host idempotency key. Never replay a write after an ambiguous response.
   const source = revision ? (req.german ? "die fehlgeschlagenen Kriterien im Dokument „Definition of Done“" :
     "the failed criteria in the Definition of Done") : (req.german ?
