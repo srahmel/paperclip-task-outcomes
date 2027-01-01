@@ -1,6 +1,6 @@
 import { reviewQueue, coordinatorBrief } from "./review-queue.ts";
 import { briefing } from "./briefing.ts";
-import { scan } from "./scan.ts";
+import { scan, scanExclusions } from "./scan.ts";
 import { resumeFailed } from "./resume.ts";
 import { closeVerified } from "./close.ts";
 import { readFileSync } from "node:fs";
@@ -56,8 +56,7 @@ async function main() {
     if (result.state !== "started" && result.state !== "closed") process.exitCode = 2;
     return;
   }
-  const report = await scan(PAPERCLIP_COMPANY_ID, read, { signal, includeCompletions: true, exclude: exclusions.length ? i => exclusions.some(term =>
-    [i.identifier, i.title, i.description ?? "", i.projectId ?? ""].some(value => value.toLowerCase().includes(term))) : undefined });
+  const report = await scan(PAPERCLIP_COMPANY_ID, read, { signal, includeCompletions: true, ...scanExclusions(exclusions) });
   const german = process.argv.includes("--de");
   let completionReview;
   if (process.env.PAPERCLIP_AGENT_ID && process.env.PAPERCLIP_RUN_ID) {

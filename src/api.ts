@@ -1,5 +1,5 @@
 import {
-  DEFINITION_KEY, REVIEW_KEY, type Approval, type Comment, type Context, type Details, type Issue, type IssueDocument,
+  DEFINITION_KEY, REVIEW_KEY, taskHistory, type Approval, type Comment, type Context, type Details, type Issue, type IssueDocument,
   type Related, type Run, type RunRecord,
 } from "./outcomes.ts";
 import { eachLimited, type StreamSpec } from "./paging.ts";
@@ -110,14 +110,13 @@ export async function getDetails(company: string, id: string, signal: AbortSigna
     pendingDecision: pendingDecision(decisions) };
 }
 
-const historyLength = 5;
 const needsHistory = (issue: Issue) => Boolean(issue.assigneeAgentId) && !["done", "cancelled", "backlog"].includes(issue.status);
 
 /** The latest runs of an agent-assigned open issue, newest first. Unreadable history counts as none. */
 async function runHistory(issue: Issue, signal: AbortSignal): Promise<RunRecord[]> {
   if (!needsHistory(issue)) return [];
   const runs = await get<RunRecord[]>("/issues/" + encodeURIComponent(issue.id) + "/runs", signal).catch(() => []);
-  return Array.isArray(runs) ? runs.slice(0, historyLength) : [];
+  return taskHistory(issue.id, runs);
 }
 
 /** The terminal blocker's own record when the issue's direct dependencies do not name its assignment. */

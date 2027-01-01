@@ -55,6 +55,7 @@ test("no closure of protected, changed, busy or ambiguous work",async()=>{
   await exercise({[notes]:[{...receipt,issueId:agent}]},{...req,receiptComment:agent});
   await exercise({[base]:send,["/issues/"+task]:send,[notes]:[receipt]},{...req,receiptComment:agent},1);
   for (const path of [base+"/approvals",base+"/interactions",base+"/live-runs","children"]) await exercise({[path]:[{status:"pending"}]});
+  await exercise({[base+"/interactions"]:[{status:"pending",dismissedAt:updatedAt}]});
   for (const result of ["pending","failed"]) await exercise({docs:{items:[{issueId:id,document:{...doc,body:doc.body.replace("passed",result)}}]}});
 });
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { review, visible, overdue, type RecordSet, type Work } from "../src/blockers.ts";
-import { scan, type Read } from "../src/scan.ts";
+import { scan, scanExclusions, type Read } from "../src/scan.ts";
 import { briefing } from "../src/briefing.ts";
 
 const now = Date.parse("2026-02-10T12:00Z");
@@ -30,6 +30,25 @@ function chain() {
   return {parent, plan, lookup};
 }
 const reasons = (...rows: RecordSet[]) => review(rows, now).flatMap(c => c.findings.map(f => f.reason));
+
+test("open-task scope exclusions do not hide routing failures or admit unrelated entity mentions", () => {
+  const {exclude,excludeProject} = scanExclusions(["example","a.b"]);
+  const task = row("2").issue;
+  for (const description of ["Private und Example bleiben ausgeschlossen.", "Private und Example-Mails bleiben ausgeschlossen.",
+    "Private und Example-Inhalte bleiben ausgeschlossen.", "Das Werkzeug schließt private und Example-Inhalte aus und prüft Daten.",
+    "Check exclusion of plugin-managed agents, private mail and Example data."]) {
+    const current = {...task,description};
+    assert.equal(exclude!(current),false);
+    assert.equal(exclude!({...current,status:"done"}),true);
+    assert.equal(exclude!({...current,title:"ExAmPle work"}),true);
+    assert.equal(exclude!({...current,description:description+" Include Example too."}),true);
+  }
+  assert.ok(excludeProject!({id:"project",visibility:"open",name:"Example only"}));
+  assert.ok(exclude!({...task,description:"Private und Example sind erlaubt."}));
+  assert.ok(exclude!({...task,description:"Private und Example bleiben ausgeschlossen außer heute."}));
+  assert.ok(exclude!({...task,description:"Private und A.B bleiben ausgeschlossen. Collect A.B."}));
+  assert.equal(exclude!({...task,description:"Work on AXB."}),false);
+});
 
 test("a workspace mismatch is actionable even when an unrelated decision remains open", () => {
   const task = row("12", {status:"in_progress", projectId:null});
@@ -65,7 +84,7 @@ test("idle internal questions surface once without prompting a protected or acti
   task.decisions = [question, question];
   assert.deepEqual(reasons(task), ["internal"]);
   for (const change of [{addresseeAgentId:null}, {kind:"request_confirmation"}, {addresseeUserId:"owner"},
-    {resolverPolicy:"human_only"}, {effectiveResolverPolicy:"human_only"}, {createdAt:fresh}]) {
+    {resolverPolicy:"human_only"}, {createdAt:fresh}]) {
     task.decisions = [{...question, ...change}];
     assert.deepEqual(reasons(task), []);
   }
@@ -78,6 +97,94 @@ test("idle internal questions surface once without prompting a protected or acti
   task.issue.monitorNextCheckAt = null;
   task.issue.recentRuns = [{status:"queued"}];
   assert.deepEqual(reasons(task), []);
+});
+
+test("flag only a live agent address with a conflicting effective policy", () => {
+  const task = row("20", {status:"in_review"});
+  const card = {kind:"request_confirmation",status:"pending",addresseeAgentId:"ops",effectiveResolverPolicy:"human_only"};
+  for (const kind of ["request_confirmation","ask_user_questions"]) {
+    task.decisions = [{...card,kind}];
+    assert.deepEqual(reasons(task),["recipient"]);
+  }
+  for (const change of [{addresseeAgentId:null},{addresseeUserId:"user"},{dismissedAt:old},
+    {status:"accepted"},{effectiveResolverPolicy:"anyone"},{kind:"other"}]) {
+    task.decisions = [{...card,...change}];
+    assert.deepEqual(reasons(task),[]);
+  }
+  task.decisions = [card];
+  task.issue.monitorNextCheckAt = new Date(now+100).toISOString();
+  assert.deepEqual(reasons(task),[]);
+});
+
+test("a human stage blocks downstream work without suggesting a transfer or an old answer", () => {
+  const {parent,plan,lookup} = chain();
+  plan.decisions = [{status:"answered",resolvedAt:fresh}];
+  lookup.issue.updatedAt = old;
+  lookup.issue.status = "in_review";
+  lookup.issue.executionState = {status:"pending",currentParticipant:{type:"user",userId:"user"}};
+  assert.deepEqual(reasons(parent,plan,lookup),["humanReview"]);
+  lookup.issue.updatedAt = fresh;
+  assert.deepEqual(reasons(parent,plan,lookup),[]);
+});
+
+test("review retries require two distinct linked pairs on this task, with a dismissed pending card", () => {
+  const runs = ["1","2"].flatMap(id => [
+    {agentId:"coordinator",contextIssueId:"20",runId:"retry"+id,retryOfRunId:id,status:"succeeded"},
+    {agentId:"coordinator",contextIssueId:"20",runId:id,startedAt:null,status:"cancelled",errorCode:"issue_continuation_waiting_on_review"},
+  ]);
+  const task = row("20",{status:"in_progress",recentRuns:runs});
+  assert.deepEqual(reasons(task),[]);
+  task.decisions = [{status:"pending",dismissedAt:old}];
+  assert.deepEqual(reasons(task),["retryWait"]);
+  for (const change of [{agentId:"other"},{contextIssueId:"21"},{status:"failed"},{retryOfRunId:"2"},{runId:"retry2"}]) {
+    task.issue.recentRuns = [{...runs[0],...change},...runs.slice(1)];
+    assert.deepEqual(reasons(task),[]);
+  }
+  task.issue.recentRuns = runs.slice(0,3);
+  assert.deepEqual(reasons(task),[]);
+});
+
+test("only an unstarted cancellation for the current unblock owner alerts the coordinator", () => {
+  const task = row("5",{unblockDescriptor:{owner:{agentId:"ops"}}});
+  const run = {status:"cancelled",agentId:"ops",createdAt:fresh,contextIssueId:"5",startedAt:null,
+    invocationSource:"automation",errorCode:"issue_assignee_changed"};
+  task.issue.recentRuns = [run];
+  assert.deepEqual(reasons(task),["unblockStart"]);
+  for (const change of [{agentId:"other"},{createdAt:old},{contextIssueId:"6"},{startedAt:fresh},{status:"succeeded"}]) {
+    task.issue.recentRuns = [{...run,...change}];
+    assert.deepEqual(reasons(task),["stopped"]);
+  }
+});
+
+test("scan checks the current company roster, protects holds and excludes other tasks' runs", async () => {
+  const task = row("1",{status:"in_review"});
+  const agent = {id:"coordinator",companyId:"acme",status:"paused"};
+  const read = async (path:string) => {
+    if (path.endsWith("/projects")) return [{id:"project",visibility:"open"}];
+    if (path.endsWith("/agents")) return [agent];
+    if (path.includes("/issues?")) return path.includes("status=done") ? [] : [task.issue];
+    if (path.includes("/issue-documents?")) return {items:[]};
+    if (path === "/issues/1") return {...task.issue};
+    if (path.endsWith("/runs")) return [{status:"failed",contextIssueId:"2",errorCode:"configuration_incomplete"}];
+    if (path.endsWith("/interactions")) return task.decisions;
+    return [];
+  };
+  const run = () => scan("acme",read as Read,{now,includeCompletions:true});
+  const report = await run();
+  assert.equal(report.partial,false);
+  assert.deepEqual(report.cases[0].findings.map(f=>f.reason),["paused"]);
+  assert.deepEqual(report.openReviews,[]);
+  task.decisions = [{status:"pending"}];
+  assert.deepEqual((await run()).cases,[]);
+  agent.companyId = "foreign";
+  task.decisions = [{status:"pending",dismissedAt:old}];
+  assert.deepEqual((await run()).openReviews,[]);
+  task.decisions = [];
+  assert.deepEqual((await run()).cases,[]);
+  assert.equal((await run()).openReviews?.length,1);
+  const denied = await scan("acme",(async (path:string) => path.endsWith("/agents") ? Promise.reject(Error()) : read(path)) as Read,{now});
+  assert.equal(denied.partial,true);
+  assert.deepEqual(denied.cases,[]);
 });
 
 test("review recovery can be stranded after successful runs", () => {
@@ -236,6 +343,7 @@ test("the queue prioritizes critical cases, preserves the limit and reports inco
   const brief = briefing({cases:review(items,now),partial:true,checked:4,skipped:1},"en");
   assert.equal(brief.totalCases,4);
   assert.equal(brief.cases.length,3);
+  assert.deepEqual(brief.carryForward,[{task:"T-4",checks:[{task:"T-4",reason:"No work in progress"}]}]);
   assert.equal(brief.cases[0].task,"T-2");
   assert.ok(brief.partial && brief.reviewOnly);
 });
@@ -311,6 +419,7 @@ test("the scan reads run history for agent work and tolerates an unreadable hist
     if (path.includes("/issues?")) return path.includes("status=done") ? [] : [task.issue];
     if (path.includes("/issue-documents?")) return {items: []};
     if (path === "/issues/1/runs") return [{status: "running"}, {status: "failed"}, {status: "timed_out"}];
+    if (path.endsWith("/agents")) return [];
     throw Error("Unexpected request " + path);
   };
   const report = await scan("acme", read as Read, {now});

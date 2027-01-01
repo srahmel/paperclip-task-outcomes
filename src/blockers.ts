@@ -7,6 +7,7 @@ export type Work = Issue & {
   descriptionTruncated?: boolean; completedAt?: string | null; projectWorkspaceId?: string | null;
   /** The latest runs, newest first. Read only for agent-assigned open work. */
   recentRuns?: (RunRecord & { agentId?: string; finishedAt?: string | null; scheduledRetryAt?: string | null })[];
+  unblockDescriptor?: { owner: "board" | { agentId?: string; userId?: string } } | null;
   activeRecoveryAction?: { status: string; kind: string; cause?: string; ownerType?: string } | null;
   blockerAttention?: Issue["blockerAttention"] & {
     state?: string; terminalBlockerIssueId?: string | null; directBlockerIssueId?: string | null;
@@ -18,11 +19,13 @@ export type Decision = {
   dismissedAt?: string | null; createdAt?: string; effectiveResolverPolicy?: string;
 };
 export type RecordSet = {
+  pausedAssignee?: boolean;
   issue: Work; comments: (Comment & { authorAgentId?: string | null; createdByRunId?: string | null })[]; approvals: (Approval & { updatedAt?: string })[];
   decisions: Decision[]; document: IssueDocument | null;
 };
 export type Reason = "handoff" | "access" | "answered" | "evidence" | "scope" | "failed" | "stale" | "unowned" | "stopped" | "definition" |
-  "waiting" | "stuck" | "internal" | "review" | "unfinished" | "workspace" | "unchanged";
+  "waiting" | "stuck" | "internal" | "review" | "unfinished" | "workspace" | "unchanged" |
+  "paused" | "recipient" | "retryWait" | "humanReview" | "unblockStart";
 export type Finding = { reason: Reason; source: Work; commentId?: string };
 export type ReviewCase = { root: Work; findings: Finding[]; priority: number; pending: number; since: string };
 export type Completion = {
@@ -43,6 +46,7 @@ const active = (i: Work) => Boolean(i.executionRunId || (i.activeRun && ["queued
   i.recentRuns?.some(r => ["queued", "running"].includes(r.status)));
 const scheduled = (i: Work, now: number) => Date.parse(i.monitorNextCheckAt ?? "") > now;
 const strength: Record<Reason, number> = {
+  paused: 99, recipient: 99, retryWait: 100, humanReview: 95, unblockStart: 100,
   workspace: 99, unchanged: 98,
   failed: 100, review: 99, unfinished: 98, stuck: 97, internal: 96, waiting: 95, scope: 90, answered: 85, evidence: 80, access: 75, handoff: 70,
   definition: 60, unowned: 55, stopped: 50, stale: 45,
@@ -69,6 +73,36 @@ function weekdaysElapsed(start: string, now: number, weekdays: number) {
 function waiting(r: RecordSet) {
   return r.approvals.some(a => ["pending", "revision_requested", "rejected"].includes(a.status)) ||
     r.decisions.some(d => d.status === "pending" && !d.dismissedAt);
+}
+
+// Require two consecutive, explicitly linked retries after a review gate stopped
+// dispatch. Successful agent exits alone do not prove a loop or an answer.
+function repeatedWait(r: RecordSet) {
+  const i = r.issue;
+  if (i.status !== "in_progress" || !i.assigneeAgentId || i.assigneeUserId ||
+      !r.decisions.some(d => d.status === "pending" && d.dismissedAt)) return false;
+  const runs = i.recentRuns?.slice(0, 4) ?? [];
+  return runs.length === 4 && runs.every(x => x.contextIssueId === i.id &&
+    x.agentId === i.assigneeAgentId && x.runId) && new Set(runs.map(x => x.runId)).size === 4 &&
+    [0, 2].every(n => {
+      const retry = runs[n], gate = runs[n + 1];
+      return retry.status === "succeeded" && retry.retryOfRunId === gate.runId &&
+        gate.status === "cancelled" && gate.startedAt === null &&
+        gate.errorCode === "issue_continuation_waiting_on_review";
+    });
+}
+
+function missedUnblock(i: Work) {
+  const owner = i.unblockDescriptor?.owner;
+  const run = i.recentRuns?.[0];
+  return i.status === "blocked" && owner && owner !== "board" && owner.agentId &&
+    owner.agentId !== i.assigneeAgentId && run?.agentId === owner.agentId && run.contextIssueId === i.id &&
+    run.status === "cancelled" && run.startedAt === null && run.invocationSource === "automation" &&
+    run.errorCode === "issue_assignee_changed" && Date.parse(run.createdAt ?? "") >= Date.parse(i.updatedAt);
+}
+
+function humanReview(i: Work) {
+  return i.executionState?.status === "pending" && i.executionState.currentParticipant?.type === "user";
 }
 
 // Inspect delivery of an internal question without resolving it or reviving the waiting owner.
@@ -161,7 +195,7 @@ function inspect(group: RecordSet[], root: Work, now: number): ReviewCase | null
   const priority = Math.max(...group.map(({issue}) => issue.priority === "critical" ? 3 :
     issue.priority === "high" ? 2 : issue.priority === "medium" ? 1 : 0));
   const open = group.filter(r => r.issue.status !== "done");
-  const userTasks = open.filter(r => r.issue.assigneeUserId && !active(r.issue) && !waiting(r) && !scheduled(r.issue, now));
+  const userTasks = open.filter(r => r.issue.assigneeUserId && !humanReview(r.issue) && !active(r.issue) && !waiting(r) && !scheduled(r.issue, now));
   const recent = open.map(r => ({ row: r, comments: latestNotes(r) }));
   // A sibling may still have actionable work while a different branch is busy.
   const busy = (r: RecordSet) => active(r.issue) || scheduled(r.issue, now) || waiting(r);
@@ -185,6 +219,29 @@ function inspect(group: RecordSet[], root: Work, now: number): ReviewCase | null
     // Repeated failures surface even while a retry runs, because the retry usually repeats them.
     if (i.status !== "done" && stuckRuns(i.recentRuns).stuck) add("stuck", i);
     if (i.status === "done" || active(i) || scheduled(i, now)) continue;
+    if (humanReview(i)) {
+      if (!waiting(r) && overdue(i, now, 1) && open.some(other => refs(other).includes(i.id))) add("humanReview", i);
+      continue;
+    }
+    if (r.decisions.some(d => d.status === "pending" && !d.dismissedAt && d.addresseeAgentId &&
+        !d.addresseeUserId && d.effectiveResolverPolicy === "human_only" &&
+        (d.kind === "request_confirmation" || d.kind === "ask_user_questions"))) {
+      add("recipient", i);
+      continue;
+    }
+    if (repeatedWait(r)) {
+      add("retryWait", i);
+      continue;
+    }
+    if (!waiting(r) && missedUnblock(i)) {
+      add("unblockStart", i);
+      continue;
+    }
+    if (r.pausedAssignee && !waiting(r) && i.assigneeAgentId && !i.assigneeUserId &&
+        !refs(r).length && !i.blockerAttention?.unresolvedBlockerCount && !i.scheduledRetry) {
+      add("paused", i);
+      continue;
+    }
     const assignment = stalledAssignment(r);
     if (assignment) add(assignment, i, latestNotes(r)[0].id);
     const unfinished = unfinishedRun(r, now);

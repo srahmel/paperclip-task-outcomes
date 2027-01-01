@@ -58,6 +58,7 @@ test("respect assignment, recent edits, privacy, decisions and active work", asy
     {updatedAt:"changed"},{scheduledRetry:{}},{executionBlocker:{}},{activeRun:{}},{assigneeUserId:"person"}])
     await exercise({[base]:{...issue,...change}});
   for (const path of ["/live-runs","/approvals","/interactions"]) await exercise({[base+path]:[{status:"pending"}]});
+  await exercise({[base+"/interactions"]:[{status:"pending",dismissedAt:completedAt}]});
   await exercise({"/agents/me":{id:owner,companyId:company}});
 });
 test("an internal responder failure raises a check after 15 minutes, preserving protected questions", () => {

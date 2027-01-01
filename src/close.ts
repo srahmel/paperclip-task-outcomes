@@ -34,7 +34,9 @@ export function humanClose(details: Details, user: string | null | undefined, co
 }
 
 export function pendingDecision(decisions: Decision[]) {
-  return decisions.some(d => !d.dismissedAt && !["accepted","answered","cancelled","superseded"].includes(d.status));
+  // Dismissing an inbox item does not resolve a pending interaction on the task.
+  return decisions.some(d => d.status === "pending" ||
+    (!d.dismissedAt && !["accepted","answered","cancelled","superseded"].includes(d.status)));
 }
 
 // The coordinator records its own finding and never writes an owner's Definition of Done.

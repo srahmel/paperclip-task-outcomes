@@ -1,6 +1,7 @@
 import { visible, type Work, type Decision } from "./blockers.ts";
 import { readDefinition, type Approval, type IssueDocument, type RunRecord } from "./outcomes.ts";
 import type { Read } from "./scan.ts";
+import { pendingDecision } from "./close.ts";
 
 type Request = { company: string; agent: string; task: string; revision: string; german: boolean;
   gapComment?: string; completedAt?: string };
@@ -41,7 +42,7 @@ export async function resumeFailed(req: Request, read: Read, post: Post, now = D
   if (live.length || owner.id !== issue.assigneeAgentId || owner.companyId !== company || owner.status !== "idle" ||
       !owner.name || !/^[\p{L}\p{M} .'-]{1,80}$/u.test(owner.name) ||
       approvals.some(a => !["approved","cancelled"].includes(a.status)) ||
-      decisions.some(d => !d.dismissedAt && !["accepted","answered","cancelled","superseded"].includes(d.status)))
+      pendingDecision(decisions))
     return hold("pending_or_protected");
   const entry = documents.items.length === 1 && documents.items[0];
   if (!entry || entry.issueId !== issue.id || notes.some(n => n.body?.includes("[DoD " + ref + "]")))

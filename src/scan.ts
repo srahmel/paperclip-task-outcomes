@@ -1,22 +1,46 @@
-import { DEFINITION_KEY, type IssueDocument, type Comment, type Run, type RunRecord } from "./outcomes.ts";
+import { DEFINITION_KEY, taskHistory, type IssueDocument, type Comment, type Run, type RunRecord } from "./outcomes.ts";
 import { completionChecks, review, visible, type Work, type RecordSet, type Report } from "./blockers.ts";
 import { eachLimited } from "./paging.ts";
 import { pendingDecision, reviewHeld } from "./close.ts";
 
 export type Read = <T>(path: string) => Promise<T>;
-type Project = { id: string; visibility: string };
+type Project = { id: string; visibility: string; name?: string };
 type Documents = { items: { issueId: string; document: IssueDocument | null }[] };
 type Options = {
   now?: number; signal?: AbortSignal; projectId?: string; includeCompletions?: boolean;
   exclude?: (issue: Work) => boolean;
+  excludeProject?: (project: Project) => boolean;
   onProgress?: (checked: number, total: number) => void;
 };
+
+// For open-task triage only, distinguish explicit scope exclusions from work
+// about the excluded entity. A second mention anywhere else still excludes it.
+export function scanExclusions(terms: string[]): Options {
+  if (!terms.length) return {};
+  const filters = terms.map(term => {
+    const literal = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const exception = new RegExp(
+      "\\bprivate und " + literal + "(?:-inhalte|-mails)? bleiben ausgeschlossen(?=[.,;]|$)|" +
+      "\\bschließt private und " + literal + "-inhalte aus(?=[.,;]|$| und )|" +
+      "\\bexclusion of plugin-managed agents, private mail and " + literal + " data(?=[.,;]|$)", "gi");
+    return {term:term.toLowerCase(),exception};
+  });
+  return {
+    excludeProject: p => filters.some(({term}) => [p.id, p.name ?? ""].some(s => s.toLowerCase().includes(term))),
+    exclude: i => filters.some(({term,exception}) => {
+      if ([i.identifier,i.title,i.projectId ?? "",i.project?.name ?? ""].some(s => s.toLowerCase().includes(term))) return true;
+      const scope = i.description ?? "";
+      return (i.status === "done" ? scope : scope.replace(exception, "")).toLowerCase().includes(term);
+    }),
+  };
+}
 
 // Use the caller's own API session. There is no company-wide cache of issue text or decisions.
 export async function scan(company: string, read: Read, options: Options = {}): Promise<Report> {
   const { now = Date.now(), signal, projectId } = options;
   const base = "/companies/" + encodeURIComponent(company);
-  const projects = new Set((await read<Project[]>(base + "/projects")).filter(p => p.visibility === "open").map(p => p.id));
+  const projects = new Set((await read<Project[]>(base + "/projects"))
+    .filter(p => p.visibility === "open" && !options.excludeProject?.(p)).map(p => p.id));
   const rows = new Map<string, Work>();
   const docs = new Map<string, IssueDocument>();
   let partial = false;
@@ -54,6 +78,15 @@ export async function scan(company: string, read: Read, options: Options = {}): 
     partial = true;
   }
   await Promise.all([collect("blocked,todo,in_review,in_progress"), collect("done")]);
+  const paused = new Set<string>();
+  if ([...rows.values()].some(i => i.status !== "done" && i.assigneeAgentId)) {
+    try {
+      const roster = await read<{ companyId: string; id: string; status: string }[]>(base + "/agents");
+      for (const agent of roster) {
+        if (agent.companyId === company && agent.status === "paused") paused.add(agent.id);
+      }
+    } catch { signal?.throwIfAborted(); partial = true; }
+  }
   const records: RecordSet[] = [];
   await eachLimited([...rows.values()], 4, async listed => {
     const path = "/issues/" + encodeURIComponent(listed.id);
@@ -70,11 +103,11 @@ export async function scan(company: string, read: Read, options: Options = {}): 
         issue.lastActivityAt = listed.lastActivityAt;
       }
       if (listed.activeRun && !issue.activeRun) issue.activeRun = listed.activeRun;
-      const record: RecordSet = { issue, document: doc, comments: [], approvals: [], decisions: [] };
+      const record: RecordSet = { issue, document: doc, comments: [], approvals: [], decisions: [],
+        pausedAssignee: !!issue.assigneeAgentId && paused.has(issue.assigneeAgentId) };
       if (issue.status !== "done" && issue.assigneeAgentId) {
-        // Run history is advisory. An unreadable history only omits the repeated-failure check.
-        const history = await read<RunRecord[]>(path + "/runs").catch(() => []);
-        issue.recentRuns = Array.isArray(history) ? history.slice(0, 5) : [];
+        // History is advisory. Keep independent checks available if it cannot be read.
+        issue.recentRuns = taskHistory(issue.id, await read<RunRecord[]>(path + "/runs").catch(() => []));
       }
       if (issue.status !== "done" && !issue.activeRun && !issue.executionRunId) {
         const [approvals, decisions, notes, runs] = await Promise.all([
@@ -94,7 +127,7 @@ export async function scan(company: string, read: Read, options: Options = {}): 
   signal?.throwIfAborted();
   return { cases: review(records, now), checked: records.length, skipped, partial: partial || skipped > 0,
     ...(options.includeCompletions ? { completions: completionChecks(records, now),
-      openReviews: records.filter(({issue,decisions,approvals}) =>
+      openReviews: records.filter(({issue,decisions,approvals,pausedAssignee}) => !pausedAssignee &&
         ["in_review","in_progress"].includes(issue.status) && !!issue.assigneeAgentId && !issue.assigneeUserId &&
         !issue.activeRun && !issue.executionRunId && !issue.scheduledRetry && !issue.monitorNextCheckAt &&
         !issue.executionBlocker && !issue.blockerAttention?.unresolvedBlockerCount && !reviewHeld(issue) &&

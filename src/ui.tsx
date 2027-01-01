@@ -399,7 +399,7 @@ function Blockers({ companyId, revision, ownerName, projects, open, onReport }: 
       <Link to={issuePath(finding.source) + (finding.commentId ? "#comment-" + encodeURIComponent(finding.commentId) : "")}>
         {labels.source} · {finding.source.identifier}{["handoff", "waiting", "stuck"].includes(finding.reason) ? " · " + finding.source.title : ""}
       </Link>
-      {finding.reason === "waiting" && <p className="to-muted">{copy.owner} · {ownerName(assignment(finding.source))} · {labels.activity} · {
+      {["waiting","paused","humanReview"].includes(finding.reason) && <p className="to-muted">{copy.owner} · {ownerName(assignment(finding.source))} · {labels.activity} · {
         new Date(activityBasis(finding.source)).toLocaleString(language, { dateStyle: "medium", timeStyle: "short" })}</p>}
       {finding.reason === "stuck" && <p className="to-muted">{copy.owner} · {ownerName(assignment(finding.source))} · {
         format(labels.failures, { count: stuckRuns(finding.source.recentRuns).count, error: stuckRuns(finding.source.recentRuns).errorCode || copy.runFailure })}</p>}

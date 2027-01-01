@@ -44,7 +44,13 @@ export type Approval = { id: string; status: string };
 export type Comment = { id: string; body: string; createdAt: string; deletedAt?: string | null };
 export type Run = { id: string; status: string; agentId?: string | null };
 /** A run from the issue's run history, newest first. */
-export type RunRecord = { runId?: string; status: string; errorCode?: string | null; startedAt?: string | null };
+export type RunRecord = { runId?: string; status: string; errorCode?: string | null; startedAt?: string | null;
+  contextIssueId?: string | null; retryOfRunId?: string | null; createdAt?: string; invocationSource?: string };
+
+// The feed also includes runs on other tasks that only mentioned this one.
+export function taskHistory(id: string, runs: RunRecord[]) {
+  return Array.isArray(runs) ? runs.filter(x => x.contextIssueId === undefined || x.contextIssueId === id).slice(0, 5) : [];
+}
 export type Criterion = { title: string; result: "passed" | "pending" | "failed"; evidence: string };
 export type Definition = { criteria: Criterion[]; document: IssueDocument };
 export type Details = {

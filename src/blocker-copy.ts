@@ -2,6 +2,11 @@ import type { Reason } from "./blockers.ts";
 
 type Actions = Record<Reason, [string, string]>;
 const de: Actions = {
+  paused: ["Zuständiger Agent ist pausiert", "Pause beibehalten. Die Koordination prüft Auftrag, Zugang und Unabhängigkeit, bestimmt eine geeignete Vertretung auf derselben Aufgabe und kontrolliert den Start. Keine weitere Erinnerung an den pausierten Agenten."],
+  recipient: ["An einen Agenten adressiert, nur für Menschen beantwortbar", "Zuständigkeit und vorhandene Freigabe prüfen. Eine echte Freigabe beim Menschen belassen. Für eine rein interne Klärung die falsche Karte durch den Ersteller bereinigen lassen und eine Agentenfrage verwenden. Keine doppelte Anfrage."],
+  unblockStart: ["Zuständiger für die Klärung wurde nicht gestartet", "Den hinterlegten nächsten Schritt und die bisherigen Antworten hier prüfen. Die Klärung im laufenden Auftrag übernehmen oder direkt an den zuständigen Agenten geben. Den abgebrochenen Start nicht wiederholen."],
+  retryWait: ["Neustarts trotz ausgeblendeter Rückfrage", "Die Rückfrage ist ausgeblendet und noch offen. Aktuellen Bedarf prüfen, die fehlende Voraussetzung mit Zuständigkeit festhalten und nur bei neuer Information fortsetzen. Keine alte Anmeldung oder Freigabe wiederholen."],
+  humanReview: ["Prüfurteil einer Person fehlt", "Die zugewiesene Person muss direkt in der Prüfstufe entscheiden. Ein Kommentar ersetzt das Urteil nicht. Keine Übergabe oder erneute Anfrage auslösen."],
   workspace: ["Projektzuordnung prüfen", "Projekt und vorhandenes Repository abgleichen. Bei gebundenem Aufgabenordner die gemeinsame Quelle für den nächsten Lauf auswählen. Vor der Ausführung den tatsächlichen Pfad prüfen. Freigaben bleiben bestehen."],
   unchanged: ["Zwei Läufe ohne Fortschritt", "Der Bearbeiter meldet erneut denselben Stillstand. Die fehlende Voraussetzung klären und eine konkrete Wiedervorlage oder Frage hinterlegen. Keinen weiteren identischen Lauf starten."],
   unfinished: ["Rückmeldung fehlt", "Der Lauf endete mit einer angekündigten Rückmeldung. Ergebnis und Folgeprüfung kontrollieren. Freigaben erhalten und keine Aktion blind wiederholen."],
@@ -21,6 +26,11 @@ const de: Actions = {
   definition: ["Abnahmekriterien prüfen", "Die gespeicherten Kriterien passen möglicherweise nicht mehr zum Auftrag. Den aktuellen Umfang prüfen."],
 };
 const en: Actions = {
+  unblockStart: ["Unblock owner did not start", "Check the recorded next action and existing answers. Resolve it in the current assignment or route it directly to the responsible agent. Do not replay the cancelled wake."],
+  paused: ["Assigned agent is paused", "Keep the pause. Have the coordinator check scope, access and independence, select an eligible substitute on this task and verify the start. Do not remind the paused agent again."],
+  recipient: ["Agent addressed but only a person can answer", "Check authority and existing approvals. Preserve human decisions. For internal clarification have the creator reconcile the old card and use an agent question. Avoid duplicate requests."],
+  retryWait: ["Retries despite a dismissed question", "The dismissed question remains pending. Check the current need, record the prerequisite and owner, and resume only on new input. Do not replay an old login or approval."],
+  humanReview: ["Human review verdict required", "Only the assigned person can record the verdict in the review stage. Comments do not advance it. Avoid reassignment and duplicate requests."],
   workspace: ["Check project assignment", "Match the project to the existing repository. If a task directory is bound, select the shared source for the next run. Verify its actual path before execution and preserve approvals."],
   unchanged: ["Two runs without progress", "The owner repeated the same idle report. Resolve the prerequisite or record a specific follow-up or question. Avoid another unchanged run."],
   unfinished: ["Follow-up missing", "The run ended with a promise to report back. Verify the result and continuation. Preserve approvals and avoid replaying the action."],
